@@ -152,7 +152,7 @@ else
 fi
 
 if [ "$reboot_relevant" -eq 1 ]; then
-	echo "xgs-repo-update: REBOOT_RECOMMENDED=1 (driver/module files changed; the new module starts at the next full power-off and on)"
+	echo "xgs-repo-update: REBOOT_RECOMMENDED=1 (driver/module files changed; restart to start the new module: /sbin/shutdown -r now)"
 else
 	echo "xgs-repo-update: REBOOT_RECOMMENDED=0 (only scripts, pages or docs changed, no reboot required)"
 fi

@@ -69,6 +69,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 	} elseif ($action === "update") {
 		$output = xgs_run("/bin/sh " . escapeshellarg($updscript), $rc);
 		$outclass = $rc === 0 ? "success" : "danger";
+	} elseif ($action === "force") {
+		$output = xgs_run("/bin/sh " . escapeshellarg($updscript) . " --force", $rc);
+		$outclass = $rc === 0 ? "success" : "danger";
 	}
 }
 
@@ -123,7 +126,8 @@ include("head.inc");
 		<form method="post" action="xgs_repo_update.php">
 			<button class="btn btn-default btn-sm" name="action" value="check"><?=gettext("Check for updates")?></button>
 			<button class="btn btn-primary btn-sm" name="action" value="update"><?=gettext("Pull & install updates")?></button>
-			<span class="help-block"><?=gettext("Pull & install: git fetch/merge --ff-only from origin, then reruns install.sh only if driver or status-page files changed in the pulled commits.")?></span>
+			<button class="btn btn-warning btn-sm" name="action" value="force" onclick="return confirm('<?=gettext("Force update: files in the project folder that were changed or added by hand are set aside (kept in the git stash, not deleted), then the published release is pulled and installed. Continue?")?>')"><?=gettext("Force update")?></button>
+			<span class="help-block"><?=gettext("Pull & install: git fetch/merge --ff-only from origin, then reruns install.sh only if driver or status-page files changed in the pulled commits.")?> <?=gettext("Force update: use it when Pull & install says the update is blocked. It first sets aside the files in the project folder that differ from the published project (git stash; nothing is deleted), then pulls and installs.")?></span>
 		</form>
 <?php if ($output !== ""): ?>
 		<div class="alert alert-<?=$outclass?>" style="margin-top:10px">

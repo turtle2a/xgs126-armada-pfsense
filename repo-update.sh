@@ -7,12 +7,32 @@
 # if install-relevant files changed in the pulled commits.
 #   repo-update.sh           pull + install if required
 #   repo-update.sh --check   report only, no pull, no install
+#   repo-update.sh --force   first set aside every file changed or added by hand (git stash,
+#                            nothing is deleted), then pull and install. For a folder that
+#                            refuses to update.
 # install.sh needs root; the pull itself does not. Run the whole thing as root (this is
 # what the status page's "Pull & install updates" button does) so both steps succeed.
 set -eu
 GIT=/usr/local/bin/git
-TOP=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Run from a copy: the update may replace this file while it is running.
+if [ -z "${XGS_UPD_TOP:-}" ]; then
+	XGS_UPD_TOP=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+	XGS_UPD_COPY=$(mktemp /tmp/xgs-repo-update.XXXXXX) && cp "$0" "$XGS_UPD_COPY" &&
+		export XGS_UPD_TOP XGS_UPD_COPY && exec /bin/sh "$XGS_UPD_COPY" "$@"
+fi
+[ -n "${XGS_UPD_COPY:-}" ] && trap 'rm -f "$XGS_UPD_COPY"' EXIT
+TOP=$XGS_UPD_TOP
 cd "$TOP"
+
+CHECK=0
+FORCE=0
+for a in "$@"; do
+	case "$a" in
+	--check) CHECK=1 ;;
+	--force) FORCE=1 ;;
+	*) echo "usage: repo-update.sh [--check|--force]"; exit 2 ;;
+	esac
+done
 
 [ -x "$GIT" ] || GIT=$(command -v git || true)
 [ -n "$GIT" ] && [ -x "$GIT" ] || { echo "xgs-repo-update: git not found (pkg install git)"; exit 1; }
@@ -49,7 +69,7 @@ echo "xgs-repo-update: speed_kibps=$speed_kibps"
 
 behind=$("$GIT" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)
 
-if [ "${1:-}" = "--check" ]; then
+if [ "$CHECK" -eq 1 ]; then
 	if [ "$behind" -gt 0 ]; then
 		echo "xgs-repo-update: $behind commit(s) behind origin"
 		echo "xgs-repo-update: changed files:"
@@ -60,8 +80,25 @@ if [ "${1:-}" = "--check" ]; then
 	exit 0
 fi
 
+stashed=0
+if [ "$FORCE" -eq 1 ] && [ -n "$("$GIT" status --porcelain)" ]; then
+	echo "xgs-repo-update: FORCE - setting aside the files changed or added by hand:"
+	"$GIT" status --short | sed 's/^/  /'
+	"$GIT" stash push -u -m "before-update $(date +%Y%m%d-%H%M%S)" >/dev/null ||
+		{ echo "xgs-repo-update: could not set them aside; nothing was changed"; exit 1; }
+	stashed=1
+	echo "xgs-repo-update: they are kept in the stash. List: $GIT -C $TOP stash list"
+	echo "xgs-repo-update: to get them back later: $GIT -C $TOP stash pop"
+fi
+
 if [ "$behind" -eq 0 ]; then
-	echo "xgs-repo-update: up to date, nothing to pull"
+	if [ "$stashed" -eq 1 ]; then
+		echo "xgs-repo-update: no newer release; the project files are as published again, running install.sh"
+		if [ "$(id -u)" -eq 0 ]; then ./install.sh; else echo "xgs-repo-update: need root to run install.sh (re-run as root)"; exit 1; fi
+		echo "xgs-repo-update: REBOOT_RECOMMENDED=0 (no newer release)"
+	else
+		echo "xgs-repo-update: up to date, nothing to pull"
+	fi
 	exit 0
 fi
 
@@ -70,11 +107,18 @@ if ! merge_log=$("$GIT" merge --ff-only '@{u}' 2>&1); then
 	echo "xgs-repo-update: UPDATE BLOCKED - files in $TOP differ from the published project,"
 	echo "xgs-repo-update: and git will not overwrite them. Changed or added by hand:"
 	"$GIT" status --short | sed 's/^/  /'
-	echo "xgs-repo-update: to set them aside (they are kept, see 'git stash list') and update:"
-	echo "  cd $TOP"
-	echo "  $GIT stash push -u -m before-update"
-	echo "  /bin/sh ./repo-update.sh"
-	exit 1
+	if [ "$FORCE" -eq 1 ]; then
+		keep="before-update-$(date +%Y%m%d-%H%M%S)"
+		"$GIT" branch "$keep" >/dev/null 2>&1
+		"$GIT" reset --hard '@{u}' >/dev/null ||
+			{ echo "xgs-repo-update: FORCE could not move to the published release; nothing more was changed"; exit 1; }
+		echo "xgs-repo-update: FORCE - this folder had its own commits; they are kept as branch $keep"
+	else
+		echo "xgs-repo-update: to set them aside (nothing is deleted) and update, either press"
+		echo "xgs-repo-update: Force update on the Updates page, or run:"
+		echo "  /bin/sh $TOP/repo-update.sh --force"
+		exit 1
+	fi
 fi
 after=$("$GIT" rev-parse HEAD)
 after_ver=$(ver)

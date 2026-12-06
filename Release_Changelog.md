@@ -20,3 +20,4 @@ Added after the first publication, not yet tested on an XGS 126:
 - `uninstall.sh` also takes the `mvpN` ports out of the pfSense configuration (the LAN bridge, optional interfaces, WAN or LAN on an `mvpN` port, with their DHCP servers, rules, gateways and NAT rules), after saving a copy in `/root`, so the firewall does not stop at the next start-up. `--keep-config` leaves the configuration alone.
 - Boot guard (`boot_guard/`, installed as `/etc/rc.custom_boot_early`): an assigned NPU port that is missing no longer stops the start-up at the interface assignment prompt.
 - `repo-update.sh` says plainly when files changed by hand block an update, and how to set them aside.
+- Updates page: new **Force update** button (`repo-update.sh --force`). When an update is blocked because files in the project folder were changed or added by hand, it sets them aside (git stash, nothing is deleted), then pulls and installs.

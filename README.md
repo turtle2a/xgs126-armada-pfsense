@@ -105,7 +105,7 @@ In `scripts/tests/`, all read-only: `npu-check.sh` (is the driver healthy), `npu
 
 ### Updates
 
-With a `git clone` install, `https://<firewall>/xgs_repo_update.php` shows the installed release and pulls a newer one. Not yet tested on this appliance.
+With a `git clone` install, `https://<firewall>/xgs_repo_update.php` shows the installed release and pulls a newer one. If it says the update is blocked (files in the project folder were changed or added by hand), press **Force update**: it sets those files aside in the git stash, deletes nothing, then pulls and installs. Not yet tested on this appliance.
 
 ## Boot loader
 

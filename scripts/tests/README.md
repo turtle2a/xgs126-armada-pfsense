@@ -3,14 +3,16 @@
 <!-- 2026 turtle2a <354865938+turtle2a@users.noreply.github.com> -->
 # Test scripts
 
-Run as root with `/bin/sh`; usage is at the top of each file. All are read-only: they change no setting on the firewall or the NPU. This driver has no NPU flow offload yet, so every figure is the host path.
+Run as root with `/bin/sh`; usage is at the top of each file. All are read-only: they change no setting on the firewall or the NPU.
 
 ## For users
 
-`npu-quick.sh` and `xgs-collect.sh` need iperf3 running through the firewall while they run:
+`npu-path-check.sh`, `npu-quick.sh` and `xgs-collect.sh` need iperf3 running through the firewall while they run:
 
-1. On the firewall: `/bin/sh npu-quick.sh 30 3`
-2. When it prints READY, on a LAN host: `iperf3 -c <WAN-side iperf3 server> -t 30`
+1. On a LAN host: `iperf3 -c <WAN-side iperf3 server> -t 40`
+2. While it runs, on the firewall: `/bin/sh npu-path-check.sh 20`
+
+Fast path = full speed in iperf3 with almost no packets seen by pfSense. Host path = the same traffic passing through pfSense, tens of thousands of packets a second.
 
 If the sending host uses the BBR congestion control, iperf3 shows a one-second dip about every 10 s. That is BBR, not the appliance. For a steady reading add `-C cubic` to the iperf3 command.
 
@@ -20,7 +22,8 @@ Traffic that starts on the firewall itself does not test forwarding: run the ipe
 | --- | --- |
 | `npu-check.sh` | Health check: driver loaded, handshake, data path up, ports, drops, module checksum, loaded at start-up. Prints `RESULT: PASS` or `FAIL`. Run it before a test. |
 | `npu-check.sh start` / `stop` | Saves the driver's counters, then shows what moved and a verdict. Put a test between the two. |
-| `npu-quick.sh [seconds] [samples]` | Host CPU, frames a second in and out, drops, and a verdict. Default 30 s, 3 samples. |
+| `npu-path-check.sh [seconds]` | Host path or fast path? Packets per port seen by pfSense, CPU, connections held by the NPU, and a RESULT line. Default 20 s. A copy goes to `/var/tmp/xgs-tests`. |
+| `npu-quick.sh [seconds] [samples]` | Host CPU, frames a second through pfSense, drops, and a verdict. Default 30 s, 3 samples. Start it first, then iperf3 when it prints READY. |
 | `xgs-collect.sh` | A full test record: system, driver, network, firewall, logs, and a once-a-second timeline of counters, rings and busiest threads. Leaves one `.tar.gz` in `/var/tmp/xgs-tests`. |
 
 A record to attach to a report (tcsh is the root shell on pfSense, so settings go through `env`):
@@ -33,8 +36,10 @@ The same record can be started from the NPU status page (`/xgs_armada_status.php
 
 | Verdict | Meaning |
 | --- | --- |
-| `PASS` | Traffic seen and the driver dropped nothing. |
+| `RESULT: FAST PATH` (`npu-path-check.sh`) | Almost nothing through pfSense while the hosts report high throughput: the NPU is forwarding. |
+| `RESULT: HOST PATH` (`npu-path-check.sh`) | More than 5,000 packets a second through pfSense. |
+| `PASS` | Traffic seen through pfSense and the driver dropped nothing. |
 | `FAIL` | The driver dropped frames; the line says how many and where. |
 | `NO TRAFFIC` | Under 1000 frames a second: the test was not running, or not through the firewall. |
 
-Status: all three tested on an XGS 126.
+Status: all four tested on an XGS 126.

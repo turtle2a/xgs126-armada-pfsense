@@ -35,8 +35,8 @@ ported from our own Linux driver for the same appliance and is licensed under th
 <tr><td>NPU handshake, port discovery, loading at start-up</td><td>working</td></tr>
 <tr><td><code>mvp</code> interfaces for the 14 front ports, RX, TX, NAT</td><td>working</td></tr>
 <tr><td>LAN bridge page: several ports as one LAN with DHCP</td><td>working</td></tr>
-<tr><td>iperf3 through the firewall, one TCP stream</td><td>about 940 Mbit/s each way, through the host</td></tr>
-<tr><td>NPU flow offload / acceleration</td><td>not in this driver yet</td></tr>
+<tr><td>NPU flow offload (fast path), on by default</td><td>working: 941 Mbit/s each way through the NPU, firewall CPU idle</td></tr>
+<tr><td>iperf3 through the firewall with offload off, one TCP stream</td><td>about 940 Mbit/s each way, through the host</td></tr>
 <tr><td>SFP ports F1 and F2 with a module, VLANs, IPv6</td><td>not tested yet</td></tr>
 </table>
 
@@ -73,7 +73,7 @@ Ethernet adapter, the serial console and SSH there:
 <pre>git clone https://github.com/turtle2a/xgs126-armada-pfsense.git</pre>
 and run, as root, from its folder:
 <pre>/bin/sh ./install.sh</pre></li>
-<li>Power the appliance off and on. The start-up waits for the NPU. Check:
+<li>Restart. The start-up waits for the NPU. Check:
 <pre>/sbin/sysctl -n dev.xgs_armada.0.status</pre></li>
 <li>Assign the <code>mvp</code> ports in pfSense, or tick them on the LAN bridge page, and
 configure NAT, firewall and routing as on any pfSense install.</li>

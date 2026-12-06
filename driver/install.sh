@@ -5,8 +5,8 @@
 #
 # Installs the prebuilt xgs_armada module into /boot/modules. With --boot it is also loaded at
 # every start-up. The module is not loaded or unloaded here: the NPU's handshake is one-shot,
-# so a loaded module cannot be swapped: the new one starts at the next start-up. A full
-# power-off and on is the tested way; an ordinary reboot works with a module already in use.
+# so a loaded module cannot be swapped: the new one starts at the next start-up (a reboot or
+# a power-off and on).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOOT=0
@@ -43,6 +43,9 @@ if [ "${BOOT}" -eq 1 ]; then
 	touch "${LC}"
 	grep -q '^xgs_armada_load=' "${LC}" || echo 'xgs_armada_load="YES"' >> "${LC}"
 	echo "loaded at boot: xgs_armada_load=\"YES\" in ${LC}"
+	# NPU flow offload on by default; a line that is already there is the user's choice
+	grep -q '^hw\.xgs_armada\.fp_enable=' "${LC}" || echo 'hw.xgs_armada.fp_enable="1"' >> "${LC}"
+	echo "NPU offload at boot: $(grep '^hw\.xgs_armada\.fp_enable=' "${LC}" | tail -1) (scripts/npu-offload.sh to change)"
 fi
 if /sbin/kldstat -q -n xgs_armada 2>/dev/null; then
 	if [ "${SAME}" -eq 1 ]; then
@@ -52,5 +55,4 @@ if /sbin/kldstat -q -n xgs_armada 2>/dev/null; then
 	fi
 	echo "a module is loaded now and stays until the next start-up"
 fi
-echo "Power the appliance fully off and on to start the installed module."
-echo "(Tested that way. An ordinary reboot is enough for later restarts.)"
+echo "Restart to start the installed module: /sbin/shutdown -r now"

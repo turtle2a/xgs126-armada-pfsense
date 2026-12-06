@@ -43,7 +43,14 @@ check() {
 	fi
 	/usr/bin/grep -q '^xgs_armada_load="YES"' /boot/loader.conf.local 2>/dev/null &&
 		ok "loaded at start-up (loader.conf.local)" || bad "not set to load at start-up"
-	echo "  [note] NPU flow offload: not in this driver yet (host path)"
+	FP=$(line fp:)
+	if [ "$(val "$FP" enable)" = 1 ] && [ "$(val "$FP" active)" = 1 ]; then
+		ok "NPU flow offload on (connections held now: $($SYSCTL -n $D.status | /usr/bin/grep -c '^fp_conn.* created=1 dead=0'))"
+	elif [ "$(val "$FP" enable)" = 1 ]; then
+		bad "NPU flow offload switched on but not accepted by the NPU (dmesg | grep fp:)"
+	else
+		echo "  [note] NPU flow offload off: traffic goes through pfSense (scripts/npu-offload.sh enable)"
+	fi
 	[ "$fail" -eq 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL ($fail)"
 	[ "$fail" -eq 0 ]
 }

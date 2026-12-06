@@ -1,0 +1,42 @@
+# NPU flow offload (fast path), 6 Dec, module p11, offload on. Client on Port 2 behind the LAN
+# bridge, iperf3 server on the WAN side (Port 10), through NAT. One TCP stream.
+
+== download, 40 s (iperf3 -t 40 -R), client side
+[  5]   0.00-1.00   sec   111 MBytes   934 Mbits/sec
+[  5]   1.00-2.00   sec   112 MBytes   941 Mbits/sec
+[  5]   2.00-3.00   sec   112 MBytes   939 Mbits/sec
+   ... every second 937 to 942 Mbits/sec ...
+[  5]  39.00-40.00  sec   112 MBytes   941 Mbits/sec
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-40.00  sec  4.38 GBytes   941 Mbits/sec  134             sender
+[  5]   0.00-40.00  sec  4.38 GBytes   941 Mbits/sec                  receiver
+
+== on the firewall during that download
+$ /bin/sh npu-path-check.sh 20
+npu-path-check: build 2026-12-06-p11, sampling 20s
+  NPU offload: enable=1 active=1 (hw.xgs_armada.fp_enable in /boot/loader.conf.local)
+  mvp3   rx +52 (2 pps)  tx +51 (2 pps)
+  cpu busy: 0%
+  connections held by the NPU now: 2   handed over during the check: 0
+  dropped by the driver since start-up: transmit 0, receive 0
+  packets seen by pfSense: 52 in 20s (2 pps)
+RESULT: almost nothing through pfSense; with traffic flowing between the hosts this is the FAST PATH (or no traffic was running).
+
+== upload, 20 s (iperf3 -t 20), module p10, client side
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-20.00  sec  2.19 GBytes   941 Mbits/sec    2             sender
+[  5]   0.00-20.00  sec  2.19 GBytes   939 Mbits/sec                  receiver
+
+== on the firewall during that upload
+  mvp3   rx +50 (2 pps)  tx +49 (2 pps)
+  mvp7   rx +2 (0 pps)  tx +1 (0 pps)
+  cpu busy: 1%
+  packets seen by pfSense: 52 in 20s (2 pps)
+RESULT: almost nothing through pfSense; with traffic flowing between the hosts this is the FAST PATH (or no traffic was running).
+
+== for comparison, the same download with the connection left on the host path (module p9)
+  mvp3   rx +1606933 (80346 pps)  tx +129694 (6484 pps)
+  mvp7   rx +129658 (6482 pps)  tx +1606880 (80344 pps)
+  cpu busy: 12%
+  packets seen by pfSense: 1736591 in 20s (86829 pps)
+RESULT: HOST PATH - the traffic is passing through pfSense on the firewall.

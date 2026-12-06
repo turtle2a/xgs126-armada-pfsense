@@ -13,5 +13,11 @@ xgs_armada_load="YES"
 #hw.xgs_armada.rx_queues="4"
 # poll interval while no frames arrive (ms); also a sysctl that can be changed live
 #hw.xgs_armada.poll_idle_ms="1"
+# NPU flow offload (fast path); install.sh sets it to 1, scripts/npu-offload.sh changes it
+#hw.xgs_armada.fp_enable="1"
+# connections held by the NPU at one time (at most 16); also a sysctl
+#hw.xgs_armada.fp_max_flows="8"
+# take a connection back from the NPU when pfSense has seen none of it for this long (s)
+#hw.xgs_armada.fp_idle_s="300"
 # 0: attach to the NPU but start nothing (for fault finding)
 #hw.xgs_armada.autostart="1"

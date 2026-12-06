@@ -5,8 +5,9 @@
 # Quick throughput check: no packet captures, a few samples of the driver's counters over the
 # window. Usage: /bin/sh npu-quick.sh [seconds=30] [samples=3]
 # Start iperf3 on the LAN client when READY shows. Prints the host CPU per sample, frames/s
-# received from and sent to the NPU, and drops. This driver has no NPU flow offload yet, so all
-# of it is the host path. Read-only: changes nothing. Run as root.
+# received from and sent to the NPU, and drops. These are the frames that pass through pfSense
+# (the host path). With NPU flow offload on, an offloaded transfer hardly shows here: use
+# npu-path-check.sh for the fast-path verdict. Read-only: changes nothing. Run as root.
 SECS=${1:-30}
 N=${2:-3}
 D=dev.xgs_armada.0
@@ -18,7 +19,8 @@ $SYSCTL -n $D.status >/dev/null 2>&1 || { echo "FAIL: xgs_armada is not loaded" 
 dp_val() { $SYSCTL -n $D.status | /usr/bin/grep '^datapath:' | /usr/bin/tr ' ' '\n' | /usr/bin/grep "^$1=" | /usr/bin/cut -d= -f2; }
 STAGE=$(dp_val stage)
 [ "$STAGE" = 6 ] || { echo "FAIL: data path is at stage $STAGE of 6 (err=$(dp_val err))" >&2; exit 1; }
-echo "npu-quick v1 (host CPU per sample; host path, no NPU offload in this driver)"
+FPON=$($SYSCTL -n $D.status | /usr/bin/grep '^fp:' | /usr/bin/tr ' ' '\n' | /usr/bin/grep -c -E '^(enable|active)=1$')
+echo "npu-quick v2 (host CPU per sample; frames through pfSense; NPU offload $([ "$FPON" = 2 ] && echo on || echo off))"
 echo "settings: stage=$STAGE ports=$(dp_val ports) queues=$(dp_val queues) poll_idle_ms=$($SYSCTL -n hw.xgs_armada.poll_idle_ms)"
 
 # -> "rx tx tx_drop rx_bad"
@@ -66,10 +68,15 @@ set -- $(hostcpu "$C0" "$CP"); hall=$1; hmax=$2; hwho=$3
 tr=$((R - r0)); tt=$((T - t0)); td=$((D3 - d0)); tb=$((B4 - b0))
 echo "LOAD over the window: HOST CPU ${hall}% (busiest core $hwho ${hmax}%)"
 echo "frames: rx=$tr tx=$tt dropped on transmit=$td dropped on receive=$tb"
-if [ "$tr" -lt $((SECS * 1000)) ]; then
+if [ "$tr" -lt $((SECS * 1000)) ] && [ "$FPON" = 2 ]; then
+	echo "VERDICT: FAST PATH or no traffic - NPU offload is on and under 1000 frames/s passed through pfSense."
+	echo "         If iperf3 reported full speed, the NPU carried it. Confirm with npu-path-check.sh."; exit 0
+elif [ "$tr" -lt $((SECS * 1000)) ]; then
 	echo "VERDICT: NO TRAFFIC (under 1000 frames/s seen; was iperf3 started?)"; exit 3
 elif [ "$td" -gt 0 ] || [ "$tb" -gt 0 ]; then
 	echo "VERDICT: FAIL - the driver dropped frames (transmit $td, receive $tb)"; exit 1
 else
-	echo "VERDICT: PASS - host path, no drops in the driver (lowest sample $LOW frames/s)"; exit 0
+	echo "VERDICT: PASS - host path, no drops in the driver (lowest sample $LOW frames/s)"
+	[ "$FPON" = 2 ] && echo "         NPU offload is on, yet this traffic went through pfSense: see npu-path-check.sh"
+	exit 0
 fi

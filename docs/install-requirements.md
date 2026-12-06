@@ -83,7 +83,7 @@ or clone it on another PC and copy the folder to `/home/xgs126-armada-pfsense` w
     /bin/sh ./preflight.sh
     /bin/sh ./install.sh
 
-`preflight.sh` is optional and changes nothing. Then power the appliance fully off and on (later restarts can be ordinary reboots), and go on with [What to expect](../README.md#what-to-expect) in the README.
+`preflight.sh` is optional and changes nothing. Then restart (`/sbin/shutdown -r now`), and go on with [What to expect](../README.md#what-to-expect) in the README.
 
 ## Take care
 

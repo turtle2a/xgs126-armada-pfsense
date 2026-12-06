@@ -29,11 +29,12 @@ Release `v1.0.0-alpha`. Tested on one XGS 126; see [Commissioning and Performanc
 | Driver loads at start-up; the start-up waits for the ports | Tested |
 | WAN by DHCP, LAN with DHCP server, NAT to the internet | Tested |
 | LAN bridge page: several ports as one LAN | Tested with 13 ports, client on Port 2 |
-| Throughput through the firewall and NAT, one TCP stream | about 940 Mbit/s each way |
+| NPU flow offload (fast path): established TCP connections forwarded by the NPU | Tested: 941 Mbit/s each way with pfSense seeing about 2 packets a second, CPU idle |
+| Throughput through the firewall and NAT, one TCP stream | about 940 Mbit/s each way, with offload on or off |
 
 | Not there yet | |
 | --- | --- |
-| NPU flow offload | Not ported: all traffic goes through the host CPU |
+| NPU flow offload beyond the tested case | Up to 8 connections at a time; UDP, port forwards, several clients and long runs are not tested; IPv6 and traffic between two LAN ports are not offloaded |
 | Interrupts | The rings are polled (every 1 ms when idle) |
 | Jumbo frames | Port MTU is fixed at 1500 |
 | Per-address receive filters | Each open port takes all multicast |
@@ -65,7 +66,7 @@ Nothing works without the first two. The steps are in [docs/install-requirements
 
        /bin/sh ./install.sh
 
-6. Power the appliance fully off and on. That is the tested way to start a newly installed module; later restarts can be ordinary reboots.
+6. Restart: `/sbin/shutdown -r now`.
 
 ### What to expect
 
@@ -101,7 +102,25 @@ pfSense serves DHCP only on an interface with an address, so by default each por
 
 ### Test scripts
 
-In `scripts/tests/`, all read-only: `npu-check.sh` (is the driver healthy), `npu-quick.sh` (host CPU and frame rates during an iperf3 run, with a verdict), `xgs-collect.sh` (a full test record). See [scripts/tests/README.md](scripts/tests/README.md) and, for the other scripts, [scripts/README.md](scripts/README.md).
+In `scripts/tests/`, all read-only: `npu-check.sh` (is the driver healthy), `npu-path-check.sh` (is a running transfer on the host path or the fast path), `npu-quick.sh` (host CPU and frame rates during an iperf3 run, with a verdict), `xgs-collect.sh` (a full test record). See [scripts/tests/README.md](scripts/tests/README.md) and, for the other scripts, [scripts/README.md](scripts/README.md).
+
+### NPU flow offload (fast path)
+
+`install.sh` switches it on. The NPU then forwards established connections between its ports by itself: pfSense handles the start of each connection (firewall rules, NAT, routing) and the NPU carries the rest, at full speed with the firewall's CPU idle. Up to 8 connections are held by the NPU at a time; the others go through pfSense as before.
+
+    /bin/sh scripts/npu-offload.sh status
+    /bin/sh scripts/npu-offload.sh disable      # off from the next restart
+    /bin/sh scripts/npu-offload.sh enable
+
+The NPU status page has the same switch and shows the connections the NPU holds. To see which path a running transfer takes:
+
+    /bin/sh scripts/tests/npu-path-check.sh 20
+
+Things to know while it is on:
+
+- pfSense's own counters, traffic graphs and packet captures do not see the packets the NPU forwards.
+- A firewall rule change does not reach a connection the NPU already holds until that connection ends or is taken back (after 5 minutes unseen by pfSense, by default).
+- If something misbehaves, switch it off first and try again; then please report it with a test record.
 
 ### Updates
 
@@ -138,7 +157,7 @@ See [vulnerabilities/docs/vulnerability-mitigation.md](vulnerabilities/docs/vuln
 | Path | Content |
 | --- | --- |
 | `driver/` | `xgs_armada.c`, the prebuilt module with its checksum and kernel version, `install.sh` |
-| `scripts/` | `xgs-armada-module-ctl.sh` (recovery: driver off or on at start-up) and `tests/`: `npu-check.sh` (health check), `npu-quick.sh` (throughput check), `xgs-collect.sh` (test record) |
+| `scripts/` | `npu-offload.sh` (NPU offload on or off), `xgs-armada-module-ctl.sh` (recovery: driver off or on at start-up) and `tests/`: `npu-check.sh` (health check), `npu-path-check.sh` (host path or fast path), `npu-quick.sh` (throughput check), `xgs-collect.sh` (test record) |
 | `install.sh`, `uninstall.sh`, `uninstall_config.php`, `preflight.sh` | install, remove (with its configuration clean-up), read-only check |
 | `lan_bridge/` | the LAN bridge page |
 | `repo_update/`, `repo-update.sh` | the Updates page and its script |

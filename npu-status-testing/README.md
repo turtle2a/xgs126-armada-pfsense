@@ -6,8 +6,9 @@
 
 Sections:
 
+- **Indicator** at the top, in large letters: NPU OFFLOAD: ON (green) or OFF (amber), with the number of connections the NPU holds, and a note when the setting for the next restart differs.
 - **Coprocessor**: driver and build, handshake, data path stage, ports, frames received and sent, drops. The heading says "all up" or lists what is wrong.
-- **Live frame rates**: frames a second received from and sent to the NPU and dropped, with the highest rate seen, refreshed every second. There is no Mbit/s figure: the driver keeps no byte counters. A full 1 Gbit/s TCP stream is about 90,000 frames a second.
+- **Live frame rates**: frames a second that pass through pfSense (received from and sent to the NPU) and dropped, with the highest rate seen, refreshed every second. There is no Mbit/s figure: the driver keeps no byte counters. A full 1 Gbit/s TCP stream is about 90,000 frames a second.
 - **Ports**: faceplate name, interface, the pfSense interface it is assigned to, and whether it is open, has link and is promiscuous.
 - **Control and testing**:
   1. Idle poll interval, 1 to 100 ms, set live (until the next restart).
@@ -15,9 +16,9 @@ Sections:
 - **Recent test records**: the newest 6 files in `/var/tmp/xgs-tests`.
 - **Diagnostics**: the driver's status as it reports it.
 
-NPU flow offload is not in this driver yet, so the page has no offload switches or offload tests. They belong here once it is ported; contributions are welcome.
+- **NPU flow offload (fast path)**: whether it is on, how many connections have been handed to the NPU and taken back, commands the NPU refused, and a row for each connection the driver is following. Two buttons set offload on or off for the next start-up (the same as `scripts/npu-offload.sh`).
 
-Status: the page and its display are tested on an XGS 126; the Set and Collect buttons are not yet.
+Status: the page and its display are tested on an XGS 126; the Set and Collect buttons and the offload section are not yet.
 
 ## From the shell
 

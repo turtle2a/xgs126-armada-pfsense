@@ -45,7 +45,8 @@ function xgs_kv($line) {
 
 /* the status sysctl split up: raw text, the build and datapath words, one row per port */
 function xgs_status() {
-	$st = array("raw" => "", "ok" => false, "build" => array(), "dp" => array(), "ports" => array());
+	$st = array("raw" => "", "ok" => false, "build" => array(), "dp" => array(), "ports" => array(),
+	    "fp" => array(), "fpp" => array(), "conns" => array());
 	$st["raw"] = xgs_run("/sbin/sysctl -n dev.xgs_armada.0.status", $rc);
 	if ($rc !== 0) {
 		return $st;
@@ -54,6 +55,18 @@ function xgs_status() {
 	foreach (explode("\n", $st["raw"]) as $line) {
 		if (strpos($line, "build=") === 0) {
 			$st["build"] = xgs_kv($line);
+		} elseif (strpos($line, "fp:") === 0) {
+			$st["fp"] = xgs_kv($line);
+		} elseif (strpos($line, "fp_prog:") === 0) {
+			$st["fpp"] = xgs_kv($line);
+			if (preg_match_all('/(\w+)=(\d+)\((-?\d+)\)/', $line, $m, PREG_SET_ORDER)) {
+				foreach ($m as $w) {
+					$st["fpp"][$w[1]] = $w[2];
+					$st["fpp"][$w[1] . "_ret"] = $w[3];
+				}
+			}
+		} elseif (preg_match('/^fp_conn(\d+): (.*)$/', $line, $m)) {
+			$st["conns"][(int)$m[1]] = xgs_kv($m[2]);
 		} elseif (strpos($line, "datapath:") === 0) {
 			$st["dp"] = xgs_kv($line);
 		} elseif (preg_match('/^(mvp\d+): tag=(\S+) (\S+) (ext|int)\b(.*)$/', $line, $m)) {
@@ -119,6 +132,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 				$msg .= " " . gettext("(until the next restart)");
 			}
 		}
+	} elseif ($action === "fp_on" || $action === "fp_off") {
+		$script = $repo . "/scripts/npu-offload.sh";
+		if (!is_readable($script)) {
+			$msg = sprintf(gettext("%s not found. Nothing was changed."), $script);
+			$msgclass = "danger";
+		} else {
+			$msg = xgs_run("/bin/sh " . escapeshellarg($script) . " " . ($action === "fp_on" ? "enable" : "disable"), $rc);
+			$msgclass = $rc === 0 ? "success" : "danger";
+		}
 	} elseif ($action === "collect") {
 		$label = (string)($_POST["label"] ?? "");
 		$secs = (int)($_POST["secs"] ?? 0);
@@ -146,6 +168,20 @@ $st = xgs_status();
 $dp = $st["dp"];
 $assigned = xgs_assigned();
 $poll_ms = xgs_run("/sbin/sysctl -n hw.xgs_armada.poll_idle_ms");
+$fp = $st["fp"];
+$fpp = $st["fpp"];
+$fp_on = ($fp["enable"] ?? "0") === "1" && ($fp["active"] ?? "0") === "1";
+$fp_boot = null;
+if (is_readable("/boot/loader.conf.local") &&
+    preg_match_all('/^hw\.xgs_armada\.fp_enable="?(\d)"?/m', (string)file_get_contents("/boot/loader.conf.local"), $m)) {
+	$fp_boot = end($m[1]) === "1";
+}
+$held = 0;
+foreach ($st["conns"] as $c) {
+	if (($c["created"] ?? "0") === "1" && ($c["dead"] ?? "0") === "0") {
+		$held++;
+	}
+}
 $kver = xgs_run("/sbin/sysctl -n kern.osreldate");
 
 $issues = array();
@@ -159,6 +195,8 @@ if (!$loaded) {
 	if ((int)($dp["err"] ?? 0) !== 0) { $issues[] = sprintf(gettext("data path error %s"), $dp["err"]); }
 	if ((int)($dp["ports"] ?? 0) === 0) { $issues[] = gettext("no ports"); }
 	if ((int)($dp["tx_drop"] ?? 0) > 0) { $issues[] = sprintf(gettext("%s frames dropped on transmit"), $dp["tx_drop"]); }
+	if (($fp["enable"] ?? "0") === "1" && ($fp["active"] ?? "0") !== "1") { $issues[] = gettext("NPU offload switched on but not accepted by the NPU"); }
+	if ((int)($fpp["err"] ?? 0) > 0) { $issues[] = sprintf(gettext("%s offload commands refused"), $fpp["err"]); }
 }
 
 $ports = $st["ports"];
@@ -183,6 +221,35 @@ include("head.inc");
 <div class="alert alert-<?=$msgclass?>"><?=htmlspecialchars($msg)?></div>
 <?php endif; ?>
 
+<?php
+/* the big indicator: what offload is doing now, and what the next restart will do if that differs */
+$fp_next = $fp_boot === null ? false : $fp_boot;
+if (!$loaded || !$st["ok"]) {
+	$ind_class = "danger";
+	$ind_text = gettext("DRIVER NOT LOADED");
+	$ind_sub = gettext("The xgs_armada driver is not running, so there are no NPU ports and no offload.");
+} elseif ($fp_on) {
+	$ind_class = "success";
+	$ind_text = gettext("NPU OFFLOAD: ON");
+	$ind_sub = sprintf(gettext("Fast path active. Connections held by the NPU now: %d."), $held);
+} elseif (($fp["enable"] ?? "0") === "1") {
+	$ind_class = "danger";
+	$ind_text = gettext("NPU OFFLOAD: SWITCHED ON, NOT WORKING");
+	$ind_sub = gettext("The NPU did not accept it. See the driver's messages: dmesg | grep fp:");
+} else {
+	$ind_class = "warning";
+	$ind_text = gettext("NPU OFFLOAD: OFF");
+	$ind_sub = gettext("All traffic goes through pfSense (host path).");
+}
+if ($loaded && $st["ok"] && $fp_next !== (($fp["enable"] ?? "0") === "1")) {
+	$ind_sub .= " " . ($fp_next ? gettext("It will be ON after the next restart.") : gettext("It will be OFF after the next restart."));
+}
+?>
+<div class="alert alert-<?=$ind_class?>" style="text-align:center;padding:14px">
+	<div style="font-size:30px;font-weight:bold;letter-spacing:1px"><?=htmlspecialchars($ind_text)?></div>
+	<div style="font-size:15px;margin-top:4px"><?=htmlspecialchars($ind_sub)?></div>
+</div>
+
 <div class="panel panel-default">
 	<div class="panel-heading"><h2 class="panel-title"><?=gettext("Coprocessor")?>
 	<span style="font-size:13px;font-weight:normal">&nbsp;<?=count($issues) === 0 ? gettext("all up") : htmlspecialchars(implode("; ", $issues))?></span></h2></div>
@@ -196,7 +263,8 @@ include("head.inc");
 				<tr><td><?=gettext("Ports, receive queues")?></td><td><?=htmlspecialchars(($dp["ports"] ?? "-") . ", " . ($dp["queues"] ?? "-"))?></td></tr>
 				<tr><td><?=gettext("Frames received, sent")?></td><td><?=htmlspecialchars(($dp["rx"] ?? "-") . ", " . ($dp["tx"] ?? "-"))?></td></tr>
 				<tr><td><?=gettext("Dropped: transmit; receive (no tag, port down, bad buffer)")?></td><td><?=htmlspecialchars(($dp["tx_drop"] ?? "-") . "; " . ($dp["rx_notag"] ?? "-") . ", " . ($dp["rx_down"] ?? "-") . ", " . ($dp["rx_badcookie"] ?? "-"))?></td></tr>
-				<tr><td><?=gettext("NPU flow offload")?></td><td><?=gettext("not in this driver yet: all traffic goes through the host CPU")?></td></tr>
+				<tr><td><?=gettext("NPU flow offload (fast path), now")?></td><td><?=$fp_on ? gettext("ON") : ((($fp["enable"] ?? "0") === "1") ? gettext("switched on, not accepted by the NPU") : gettext("OFF: all traffic goes through pfSense"))?> &nbsp; <?=sprintf(gettext("connections held by the NPU: %d"), $held)?></td></tr>
+				<tr><td><?=gettext("NPU flow offload at start-up")?></td><td><?=$fp_boot === null ? gettext("not set (off)") : ($fp_boot ? gettext("on") : gettext("off"))?></td></tr>
 			</tbody>
 		</table>
 	</div>
@@ -215,6 +283,44 @@ include("head.inc");
 			</tbody>
 		</table>
 		<span class="help-block"><?=gettext("Refreshed every second. Frames in both directions of a connection are counted, data and acknowledgements alike; the driver keeps no byte counters, so there is no Mbit/s figure. A full 1 Gbit/s TCP stream is about 90,000 frames a second.")?></span>
+	</div>
+</div>
+
+<div class="panel panel-default">
+	<div class="panel-heading"><h2 class="panel-title"><?=gettext("NPU flow offload (fast path)")?>
+	<span style="font-size:13px;font-weight:normal">&nbsp;<?=$fp_on ? gettext("on") : gettext("off")?></span></h2></div>
+	<div class="panel-body table-responsive">
+		<table class="table table-striped table-condensed">
+			<tbody>
+				<tr><td style="width:30%"><?=gettext("Connections handed to the NPU / taken back")?></td><td><?=htmlspecialchars(($fpp["create"] ?? "-") . " / " . ($fpp["reclaim"] ?? "-"))?> &nbsp; <?=sprintf(gettext("at most %s at a time"), htmlspecialchars($fpp["max_flows"] ?? "-"))?></td></tr>
+				<tr><td><?=gettext("Next hops, flow updates programmed")?></td><td><?=htmlspecialchars(($fpp["nhop"] ?? "-") . ", " . ($fpp["mflow"] ?? "-"))?></td></tr>
+				<tr><td><?=gettext("Commands refused by the NPU")?></td><td><?=htmlspecialchars($fpp["err"] ?? "-")?></td></tr>
+				<tr><td><?=gettext("Frames the NPU named a flow for; forwarded frames recognised")?></td><td><?=htmlspecialchars(($fp["rx_flow"] ?? "-") . "; " . ($fpp["tx_echo"] ?? "-"))?></td></tr>
+				<tr><td><?=gettext("TCP connections left on the host path (their start was not seen)")?></td><td><?=htmlspecialchars($fpp["no_ws"] ?? "-")?></td></tr>
+			</tbody>
+		</table>
+<?php if (count($st["conns"]) > 0): ?>
+		<table class="table table-striped table-condensed">
+			<thead><tr><th><?=gettext("Slot")?></th><th><?=gettext("Protocol")?></th><th><?=gettext("Held by the NPU")?></th><th><?=gettext("Directions seen")?></th><th><?=gettext("Egress ports (interface ids)")?></th><th><?=gettext("Last seen by pfSense")?></th></tr></thead>
+			<tbody>
+<?php foreach ($st["conns"] as $n => $c): ?>
+				<tr>
+					<td><?=(int)$n?></td>
+					<td><?=($c["proto"] ?? "") === "6" ? "TCP" : (($c["proto"] ?? "") === "17" ? "UDP" : htmlspecialchars($c["proto"] ?? "-"))?></td>
+					<td><?=($c["created"] ?? "0") === "1" && ($c["dead"] ?? "0") === "0" ? gettext("yes") : "-"?></td>
+					<td><?=htmlspecialchars($c["dirs"] ?? "-")?></td>
+					<td><?=htmlspecialchars($c["lif"] ?? "-")?></td>
+					<td><?=htmlspecialchars($c["seen"] ?? "-")?></td>
+				</tr>
+<?php endforeach; ?>
+			</tbody>
+		</table>
+<?php endif; ?>
+		<form method="post" action="xgs_armada_status.php">
+			<button class="btn btn-success btn-sm" name="action" value="fp_on"><?=gettext("Offload at start-up ON")?></button>
+			<button class="btn btn-warning btn-sm" name="action" value="fp_off"><?=gettext("Offload at start-up OFF")?></button>
+			<span class="help-block"><?=gettext("With offload on, the NPU forwards established TCP and UDP connections between its ports by itself and pfSense sees only their first packets, so the frame rates above stay low while a transfer runs at full speed. The switch writes hw.xgs_armada.fp_enable in /boot/loader.conf.local and applies from the next restart. To check a running transfer: scripts/tests/npu-path-check.sh.")?></span>
+		</form>
 	</div>
 </div>
 

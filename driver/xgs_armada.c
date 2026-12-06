@@ -7,7 +7,7 @@
  */
 /* xgs_armada: FreeBSD driver for the Armada PCIe endpoint (11ab:7080) on the XGS 126. */
 
-#define	XA_BUILD	"2026-12-06-p6"
+#define	XA_BUILD	"2026-12-06-p11"
 
 #include <sys/param.h>
 #ifdef XGS_KERN_VERSION
@@ -307,9 +307,34 @@ CTASSERT(sizeof(struct xa_bp_desc) == XA_DQ_BP_DESC);
 #define	XA_RPC_RC_ERRNO_BIT	0x8000U
 #define	XA_RPC_HI_RING_OFFSET	(XA_RPC_RING_LO_OFFSET + XA_RPC_RING_SIZE)
 #define	XA_RPC_HI_DESC_OFFSET	(XA_RPC_STATE_SIZE + XA_RPC_DESC_PER_RING * XA_RPC_BAR_DESC_SIZE)
+#define	XA_RPC_CMD_FW_STATE_REV_SET	0
+#define	XA_RPC_CMD_FW_L3_FWD_STATE_REV_SET	1
+#define	XA_RPC_CMD_FW_CFG_PARAMS_SET	2
 #define	XA_RPC_CMD_LIF_ADD_UPDATE	3
 #define	XA_RPC_CMD_PPORT_UPDATE		5
+#define	XA_RPC_CMD_NHOP_PROGRAM		6
+#define	XA_RPC_CMD_MFLOW_PROGRAM	8
+#define	XA_RPC_CMD_FLOW_CREATE_FP	10
+#define	XA_RPC_CMD_CONN_RECLAIM_FP	16
+#define	XA_RPC_CMD_ADD_LIVE_UID		18
+#define	XA_LIF_FWD_MODE_L2		1U
+#define	XA_NHOP_FLAG_L3			0x01U
+#define	XA_FP_CONN_VERDICT_CUT_THRU	2U
+#define	XA_FP_CONN_VALID		1U
+#define	XA_FP_MF_ACTIVE			2U
+#define	XA_FP_MF_ACT_FWD		1U
+#define	XA_FP_MFLOW_IDENT_MASK		0x7fffffffU	/* id and revision, without the valid bit */
+#define	XA_FP_SLOTS			32U
+#define	XA_FP_MAX_FLOWS		16
+#define	XA_FP_HALF_S			5	/* a connection seen in one direction only is kept this long */
+#define	XA_FP_WS_SZ			256U
+#define	XA_FP_TAG_NPU			0x00feU	/* the NPU's own test frames, not a port */
+#define	XA_FP_MTAG_COOKIE		0x58474131U
+#define	XA_FP_MTAG_FLOW			1
 #define	XA_RPC_CMD_PLATFORM_READ	36
+#define	XA_FP_FW_CFG_OFFLOAD		0x001U
+#define	XA_META_FP2SP_MAGIC		0xb44399a2U
+#define	XA_META_FP2SP_FLOW_VALID	0x01U
 #define	XA_CTRL_H2T_DBELL_CNT	8U
 #define	XA_CTRL_H2T_DBELL_MSG	16U
 #define	XA_LIF_FWD_MODE_L3	2U
@@ -334,6 +359,54 @@ struct xa_rxq {
 	uint64_t	rx_pkts;
 };
 
+/*
+ * Flow offload. The NPU names, in the rx metadata, the flow each frame belongs to. A received
+ * IPv4 TCP or UDP frame gets a tag with that id and its addresses and ports as they came in.
+ * When the stack sends the same frame out of another port, after the firewall's NAT and
+ * routing, the tag is still on it: the two views give the translation, the egress port and
+ * the next hop's addresses. A slot is the host's copy of one connection handed to the NPU.
+ */
+struct xa_fp_tuple {
+	uint32_t	saddr, daddr;	/* network order */
+	uint16_t	sport, dport;
+	uint8_t		proto;
+};
+
+struct xa_fp_tag {
+	struct m_tag	tag;
+	uint32_t	ident;
+	struct xa_fp_tuple t;
+	uint8_t		lif;
+};
+
+struct xa_fp_dir {
+	uint32_t	want;		/* id on the latest forwarded frame */
+	uint32_t	prog;		/* id programmed in the NPU, 0 = none */
+	int		t_prog;
+	bool		pending;
+	uint8_t		lif;		/* egress */
+	uint16_t	mtu;
+	uint8_t		dmac[ETHER_ADDR_LEN], smac[ETHER_ADDR_LEN];
+};
+
+/* TCP window scale offered in a SYN, by the addresses and ports the SYN arrived with */
+struct xa_fp_ws {
+	struct xa_fp_tuple t;
+	uint8_t		ws;
+	bool		valid;
+};
+
+struct xa_fp_slot {
+	bool		used, created, dead;
+	uint16_t	rev;
+	int		t_seen;
+	bool		have[2];
+	bool		ws_ok[2];
+	uint8_t		ws[2];		/* window scale of each direction's sender */
+	struct xa_fp_tuple in[2], out[2];	/* per direction: as received, as sent */
+	struct xa_fp_dir d[2];
+};
+
 struct xa_port {
 	struct xa_softc	*sc;
 	if_t		ifp;
@@ -348,6 +421,7 @@ struct xa_port {
 	bool		link;
 	uint8_t		lif;		/* interface id on the NPU: the port's place in the port list */
 	bool		lif_added;
+	bool		lif_l2;
 	int		lif_ret, pp_ret;
 };
 
@@ -378,6 +452,29 @@ SYSCTL_INT(_hw_xgs_armada, OID_AUTO, boot_hold_s, CTLFLAG_RDTUN, &xa_boot_hold_s
 static int xa_rpc_lif = 1;
 SYSCTL_INT(_hw_xgs_armada, OID_AUTO, rpc_lif, CTLFLAG_RWTUN, &xa_rpc_lif, 0,
     "register each port's logical interface and tag with the NPU when it opens (default on)");
+static int xa_fp_enable = 0;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_enable, CTLFLAG_RDTUN, &xa_fp_enable, 0,
+    "switch the NPU's flow offload on at start-up (default 0). Stage 1: the NPU is told to "
+    "offload and names the flows it sees; no flow is handed to it yet");
+static int xa_fp_cfg = 0x27;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_cfg, CTLFLAG_RDTUN, &xa_fp_cfg, 0,
+    "firewall configuration word sent with fp_enable (default 0x27; bit 0 = offload)");
+static int xa_fp_max_flows = 8;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_max_flows, CTLFLAG_RWTUN, &xa_fp_max_flows, 0,
+    "connections handed to the NPU at one time (default 8, at most 16; 0 = none)");
+static int xa_fp_bridge_ctl = 0xe;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_bridge_ctl, CTLFLAG_RWTUN, &xa_fp_bridge_ctl, 0,
+    "rewrite bits sent with each flow (default 0xe)");
+static int xa_fp_mflow_to = 0;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_mflow_to, CTLFLAG_RWTUN, &xa_fp_mflow_to, 0,
+    "flow timeout in seconds sent with each flow; 0 = the NPU's default");
+static int xa_fp_idle_s = 300;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_idle_s, CTLFLAG_RWTUN, &xa_fp_idle_s, 0,
+    "take a connection back from the NPU when the host has seen none of it for this many "
+    "seconds (default 300)");
+static int xa_fp_lif_l2 = 1;
+SYSCTL_INT(_hw_xgs_armada, OID_AUTO, fp_lif_l2, CTLFLAG_RDTUN, &xa_fp_lif_l2, 0,
+    "with fp_enable, register promiscuous ports (bridge members) in layer-2 mode (default 1)");
 static int xa_nwa_wait_s = 900;
 SYSCTL_INT(_hw_xgs_armada, OID_AUTO, nwa_wait_s, CTLFLAG_RWTUN, &xa_nwa_wait_s, 0,
     "seconds to wait for the port agent before giving up (default 900)");
@@ -467,7 +564,17 @@ struct xa_softc {
 	struct sx		rpc_lock;
 	struct xa_dma		rpc_buf[2];
 	uint64_t		rpc_posted;
-	bool			rpc_ready, rpc_failed, fp_started;
+	bool			rpc_ready, rpc_failed, fp_started, fp_active;
+	int			fp_ret[3], fp_rc_luid;
+	uint32_t		fp_cfg_sent, fp_rx_last_flow;
+	uint64_t		fp_rx_meta, fp_rx_flow, fp_tagged, fp_tx_echo;
+	struct mtx		fp_lock;	/* fp_slot */
+	struct timeout_task	fp_task;
+	struct xa_fp_slot	fp_slot[XA_FP_SLOTS];
+	struct xa_fp_ws		fp_ws[XA_FP_WS_SZ];
+	uint64_t		fp_npu_frames, fp_no_ws;
+	uint32_t		fp_n_nhop, fp_n_create, fp_n_mflow, fp_n_reclaim, fp_n_err;
+	int			fp_rc_nhop, fp_rc_create, fp_rc_mflow, fp_rc_reclaim;
 	int			fp_pi_ret;
 	uint32_t		fp_pi_len;
 	uint8_t			fp_pi[XA_FP_PI_MAX];
@@ -1291,24 +1398,245 @@ xa_dq_free(struct xa_softc *sc)
 }
 
 /* A frame from the data queues is [be16 tag][64 B metadata][frame]: hand it to its port. */
+/* Addresses, ports and TCP flags of an untagged, unfragmented IPv4 TCP or UDP frame. */
+static bool
+xa_fp_parse(const uint8_t *eth, uint32_t len, struct xa_fp_tuple *t, uint8_t *tcpfl)
+{
+	const uint8_t *ip = eth + ETHER_HDR_LEN, *l4;
+	uint32_t ihl;
+
+	*tcpfl = 0;
+	if (len < ETHER_HDR_LEN + 20 + 4 || be16dec(eth + 12) != ETHERTYPE_IP || (ip[0] >> 4) != 4)
+		return (false);
+	ihl = (ip[0] & 0xf) * 4U;
+	if (ihl < 20 || (be16dec(ip + 6) & 0x3fff) != 0 ||
+	    (ip[9] != IPPROTO_TCP && ip[9] != IPPROTO_UDP) || len < ETHER_HDR_LEN + ihl + 4)
+		return (false);
+	l4 = ip + ihl;
+	memset(t, 0, sizeof(*t));
+	memcpy(&t->saddr, ip + 12, 4);
+	memcpy(&t->daddr, ip + 16, 4);
+	memcpy(&t->sport, l4, 2);
+	memcpy(&t->dport, l4 + 2, 2);
+	t->proto = ip[9];
+	if (t->proto == IPPROTO_TCP) {
+		if (len < ETHER_HDR_LEN + ihl + 14)
+			return (false);
+		*tcpfl = l4[13];
+	}
+	return (true);
+}
+
+static bool
+xa_fp_same(const struct xa_fp_tuple *a, const struct xa_fp_tuple *b)
+{
+	return (a->saddr == b->saddr && a->daddr == b->daddr && a->sport == b->sport &&
+	    a->dport == b->dport && a->proto == b->proto);
+}
+
+/* b is a's answer: source and destination swapped */
+static bool
+xa_fp_reply(const struct xa_fp_tuple *a, const struct xa_fp_tuple *b)
+{
+	return (a->saddr == b->daddr && a->daddr == b->saddr && a->sport == b->dport &&
+	    a->dport == b->sport && a->proto == b->proto);
+}
+
+static uint32_t
+xa_fp_ws_hash(const struct xa_fp_tuple *t)
+{
+	uint32_t h = t->saddr ^ (t->daddr * 2654435761U) ^ ((uint32_t)t->sport << 16) ^ t->dport;
+
+	return ((h ^ (h >> 16) ^ (h >> 8)) & (XA_FP_WS_SZ - 1));
+}
+
+/* The window scale option of a TCP SYN; 0 when the SYN offers none. eth was checked by xa_fp_parse(). */
+static uint8_t
+xa_fp_syn_wscale(const uint8_t *eth, uint32_t len)
+{
+	const uint8_t *ip = eth + ETHER_HDR_LEN, *l4, *o, *end;
+	uint32_t doff;
+
+	l4 = ip + (ip[0] & 0xf) * 4U;
+	if (l4 + 20 > eth + len)
+		return (0);
+	doff = (l4[12] >> 4) * 4U;
+	end = l4 + doff;
+	if (doff < 20 || end > eth + len)
+		return (0);
+	for (o = l4 + 20; o < end;) {
+		if (o[0] == 0)
+			break;
+		if (o[0] == 1) {
+			o++;
+			continue;
+		}
+		if (o + 1 >= end || o[1] < 2 || o + o[1] > end)
+			break;
+		if (o[0] == 3 && o[1] == 3)
+			return (MIN(o[2], 14));
+		o += o[1];
+	}
+	return (0);
+}
+
+/*
+ * A forwarded frame on its way out: eth is the frame as sent, ft what it was received as.
+ * Returns the flow id to put in the tx metadata. Once both directions of a connection have
+ * been seen, each direction is queued for programming; FIN and RST end the offload.
+ */
+static uint32_t
+xa_fp_tx(struct xa_softc *sc, struct xa_port *p, const uint8_t *eth, uint32_t len,
+    const struct xa_fp_tag *ft)
+{
+	struct xa_fp_slot *s = NULL, *fr = NULL, *lru = NULL, *half = NULL;
+	struct xa_fp_dir *d;
+	struct xa_fp_tuple out;
+	uint32_t i, used = 0, dir = 0;
+	uint8_t tfl;
+	bool end, kick = false;
+
+	if (ft->lif == p->lif || !xa_fp_parse(eth, len, &out, &tfl) || out.proto != ft->t.proto)
+		return (0);
+	end = (tfl & 0x07) != 0;	/* FIN, SYN, RST */
+	mtx_lock(&sc->fp_lock);
+	for (i = 0; i < XA_FP_SLOTS; i++) {
+		struct xa_fp_slot *c = &sc->fp_slot[i];
+
+		if (!c->used) {
+			if (fr == NULL)
+				fr = c;
+			continue;
+		}
+		if (c->created && !c->dead) {
+			used++;
+			if (lru == NULL || (int)(c->t_seen - lru->t_seen) < 0)
+				lru = c;
+		} else if (!c->created && !c->dead && (!c->have[0] || !c->have[1]) &&
+		    (half == NULL || (int)(c->t_seen - half->t_seen) < 0))
+			half = c;
+		if (s != NULL)
+			continue;
+		if (xa_fp_same(&c->in[0], &ft->t)) {
+			s = c;
+			dir = 0;
+		} else if (xa_fp_reply(&c->out[0], &ft->t)) {
+			s = c;
+			dir = 1;
+		}
+	}
+	if (s != NULL && end) {
+		if (!s->dead) {
+			s->dead = true;
+			kick = true;
+		}
+		goto out;
+	}
+	if (end || (s != NULL && s->dead))
+		goto out;
+	if (s == NULL) {
+		/* no free slot: the oldest connection seen in one direction only gives way */
+		if (fr == NULL && half != NULL && (u_int)(ticks - half->t_seen) > (u_int)hz)
+			fr = half;
+		if (fr == NULL || xa_fp_max_flows <= 0)
+			goto out;
+		s = fr;
+		i = s->rev;
+		memset(s, 0, sizeof(*s));
+		s->rev = i;
+		s->used = true;
+		dir = 0;
+	}
+	if (!s->have[dir]) {
+		const struct xa_fp_ws *w = &sc->fp_ws[xa_fp_ws_hash(&ft->t)];
+
+		s->in[dir] = ft->t;
+		s->out[dir] = out;
+		s->have[dir] = true;
+		if (w->valid && xa_fp_same(&w->t, &ft->t)) {
+			s->ws[dir] = w->ws;
+			s->ws_ok[dir] = true;
+		}
+	}
+	s->t_seen = ticks;
+	if (!s->have[0] || !s->have[1])
+		goto out;
+	/* TCP is handed over only with both window scales known: its SYNs were seen */
+	if (out.proto == IPPROTO_TCP && (!s->ws_ok[0] || !s->ws_ok[1])) {
+		if (!s->created)
+			sc->fp_no_ws++;
+		goto out;
+	}
+	if (!s->created && used >= (uint32_t)MIN(xa_fp_max_flows, XA_FP_MAX_FLOWS)) {
+		/* full: the connection the host has seen least recently is taken back first */
+		if (lru != NULL && (u_int)(ticks - lru->t_seen) > (u_int)XA_FP_HALF_S * (u_int)hz) {
+			lru->dead = true;
+			kick = true;
+		}
+		goto out;
+	}
+	d = &s->d[dir];
+	if (d->prog == ft->ident && d->lif == p->lif && memcmp(d->dmac, eth, ETHER_ADDR_LEN) == 0 &&
+	    memcmp(d->smac, eth + ETHER_ADDR_LEN, ETHER_ADDR_LEN) == 0)
+		goto out;
+	/* the NPU ignores a second program of one direction for some milliseconds */
+	if (d->prog != 0 && (u_int)(ticks - d->t_prog) < (u_int)MAX(1, hz / 50))
+		goto out;
+	d->want = ft->ident;
+	d->lif = p->lif;
+	d->mtu = (uint16_t)if_getmtu(p->ifp);
+	memcpy(d->dmac, eth, ETHER_ADDR_LEN);
+	memcpy(d->smac, eth + ETHER_ADDR_LEN, ETHER_ADDR_LEN);
+	if (!d->pending) {
+		d->pending = true;
+		kick = true;
+	}
+out:
+	mtx_unlock(&sc->fp_lock);
+	if (kick)
+		taskqueue_enqueue_timeout(sc->ctq, &sc->fp_task, 0);
+	return (ft->ident);
+}
+
 static void
 xa_port_rx(struct xa_softc *sc, const uint8_t *pkt, uint32_t len)
 {
 	struct xa_port *p = NULL;
+	struct xa_fp_tag *ft;
+	struct xa_fp_tuple tp;
 	struct mbuf *m;
-	uint32_t i;
+	uint32_t i, ident = 0;
 	uint16_t tag;
+	uint8_t tfl;
 
 	if (len < XA_PPORT_TAGLEN + ETHER_HDR_LEN)
 		return;
 	tag = be16dec(pkt);
+	/* with offload on the NPU names, in the metadata, the flow a frame belongs to */
+	if (le32dec(pkt + XA_PPORT_HLEN) == XA_META_FP2SP_MAGIC) {
+		sc->fp_rx_meta++;
+		if ((pkt[XA_PPORT_HLEN + 5] & XA_META_FP2SP_FLOW_VALID) != 0) {
+			sc->fp_rx_last_flow = ident = le32dec(pkt + XA_PPORT_HLEN + 8);
+			if (sc->fp_rx_flow++ < 16)
+				device_printf(sc->dev, "fp: rx tag=0x%x mflow id=%u rev=%u valid=%u "
+				    "md_valid=0x%02x\n", tag, sc->fp_rx_last_flow & 0x1ffffff,
+				    (sc->fp_rx_last_flow >> 25) & 0x3f, sc->fp_rx_last_flow >> 31,
+				    pkt[XA_PPORT_HLEN + 5]);
+		}
+	}
 	for (i = 0; i < sc->nports; i++)
 		if (sc->port[i].tag == tag) {
 			p = &sc->port[i];
 			break;
 		}
+	if (p == NULL && tag == XA_FP_TAG_NPU) {
+		sc->fp_npu_frames++;
+		return;
+	}
 	if (p == NULL) {
-		sc->rx_notag++;
+		if (sc->rx_notag++ < 8)
+			device_printf(sc->dev, "rx: no port has tag=0x%x len=%u: %40D\n", tag, len,
+			    pkt, " ");
 		return;
 	}
 	if (!p->hw_open || (if_getflags(p->ifp) & IFF_UP) == 0) {
@@ -1320,6 +1648,28 @@ xa_port_rx(struct xa_softc *sc, const uint8_t *pkt, uint32_t len)
 	if (m == NULL) {
 		if_inc_counter(p->ifp, IFCOUNTER_IQDROPS, 1);
 		return;
+	}
+	if (sc->fp_active && xa_fp_max_flows > 0 &&
+	    xa_fp_parse(pkt + XA_PPORT_TAGLEN, len, &tp, &tfl) && (tfl & 0x02) != 0) {
+		struct xa_fp_ws *w = &sc->fp_ws[xa_fp_ws_hash(&tp)];
+
+		mtx_lock(&sc->fp_lock);
+		w->t = tp;
+		w->ws = xa_fp_syn_wscale(pkt + XA_PPORT_TAGLEN, len);
+		w->valid = true;
+		mtx_unlock(&sc->fp_lock);
+	}
+	if (ident != 0 && sc->fp_active && xa_fp_max_flows > 0 &&
+	    xa_fp_parse(pkt + XA_PPORT_TAGLEN, len, &tp, &tfl)) {
+		ft = (struct xa_fp_tag *)m_tag_alloc(XA_FP_MTAG_COOKIE, XA_FP_MTAG_FLOW,
+		    sizeof(*ft) - sizeof(ft->tag), M_NOWAIT);
+		if (ft != NULL) {
+			ft->ident = ident;
+			ft->t = tp;
+			ft->lif = p->lif;
+			m_tag_prepend(m, &ft->tag);
+			sc->fp_tagged++;
+		}
 	}
 	sc->rx_total++;
 	if_inc_counter(p->ifp, IFCOUNTER_IPACKETS, 1);
@@ -1560,8 +1910,9 @@ xa_port_transmit(if_t ifp, struct mbuf *m)
 {
 	struct xa_port *p = if_getsoftc(ifp);
 	struct xa_softc *sc = p->sc;
-	uint32_t cons, used, slot, len = m->m_pkthdr.len;
-	uint8_t *buf, *d, vlan_info;
+	uint32_t cons, used, slot, len = m->m_pkthdr.len, ident = 0, hl;
+	uint8_t *buf, *d, vlan_info, hdr[96];
+	struct m_tag *mt;
 
 	if (!sc->dq_enabled || !p->hw_open || len < ETHER_HDR_LEN ||
 	    len + XA_PPORT_TAGLEN > XA_DQ_TXSLOT_SZ) {
@@ -1569,6 +1920,12 @@ xa_port_transmit(if_t ifp, struct mbuf *m)
 		if_inc_counter(ifp, IFCOUNTER_OERRORS, 1);
 		m_freem(m);
 		return (0);
+	}
+	if (sc->fp_active &&
+	    (mt = m_tag_locate(m, XA_FP_MTAG_COOKIE, XA_FP_MTAG_FLOW, NULL)) != NULL) {
+		hl = MIN(len, (uint32_t)sizeof(hdr));
+		m_copydata(m, 0, hl, hdr);
+		ident = xa_fp_tx(sc, p, hdr, hl, (const struct xa_fp_tag *)mt);
 	}
 	mtx_lock(&sc->dq_tx_lock);
 	cons = xa_idx_read(sc, XA_DQ_IDX_TX_PROD + 1) % XA_DQ_RING_LEN;
@@ -1584,7 +1941,12 @@ xa_port_transmit(if_t ifp, struct mbuf *m)
 	buf = (uint8_t *)sc->dq_txs.vaddr + slot * XA_DQ_TXSLOT_SZ;
 	memset(buf, 0, XA_PPORT_TAGLEN);
 	be16enc(buf, (uint16_t)p->tag);
-	buf[XA_PPORT_HLEN] = 1;		/* metadata valid; no flow id, no IPsec SA */
+	buf[XA_PPORT_HLEN] = 1;		/* metadata valid; no IPsec SA */
+	if (ident != 0) {
+		/* the id this frame was received with */
+		le32enc(buf + XA_PPORT_HLEN + 8, ident);
+		sc->fp_tx_echo++;
+	}
 	m_copydata(m, 0, len, buf + XA_PPORT_TAGLEN);
 	if (len < ETHER_MIN_LEN - ETHER_CRC_LEN) {
 		memset(buf + XA_PPORT_TAGLEN + len, 0, ETHER_MIN_LEN - ETHER_CRC_LEN - len);
@@ -1868,6 +2230,222 @@ xa_rpc_xfer(struct xa_softc *sc, uint8_t cmd, const void *in, uint32_t in_sz, vo
 	return (r);
 }
 
+static int
+xa_fp_nhop(struct xa_softc *sc, uint32_t conn, uint32_t dir, uint16_t rev, const struct xa_fp_dir *d)
+{
+	uint8_t b[32] = {};
+
+	le32enc(b, conn * 2 + dir);
+	b[4] = 1;			/* resolved */
+	b[5] = (uint8_t)rev;
+	memcpy(b + 8, d->dmac, ETHER_ADDR_LEN);
+	memcpy(b + 14, d->smac, ETHER_ADDR_LEN);
+	be16enc(b + 20, ETHERTYPE_IP);
+	b[26] = XA_NHOP_FLAG_L3;
+	b[27] = d->lif;
+	le16enc(b + 28, d->mtu);
+	sc->fp_n_nhop++;
+	return (xa_rpc_xfer(sc, XA_RPC_CMD_NHOP_PROGRAM, b, sizeof(b), NULL, 0, NULL));
+}
+
+static void
+xa_fp_mflow_fill(struct xa_softc *sc, uint8_t *m, uint32_t conn, uint16_t rev, uint32_t dir,
+    uint32_t ident)
+{
+	uint32_t to = (uint32_t)xa_fp_mflow_to;
+
+	if (to == 0 && sc->fp_pi_ret == 0 && sc->fp_pi_len >= 232)
+		to = le32dec(sc->fp_pi + 196);
+	le32enc(m, ident & XA_FP_MFLOW_IDENT_MASK);
+	le32enc(m + 4, (XA_FP_MF_ACT_FWD << 16) | (dir << 23) |
+	    (((uint32_t)xa_fp_bridge_ctl & 0xf) << 24) | (XA_FP_MF_ACTIVE << 28));
+	le32enc(m + 12, conn);
+	le16enc(m + 18, rev);
+	le32enc(m + 20, (conn * 2 + dir) | ((uint32_t)(uint8_t)rev << 24));
+	le32enc(m + 28, to != 0 ? to : 10);
+}
+
+/*
+ * The connection with its translation, and the directions known so far. Direction 0 is the
+ * one seen first: what changed between its received and its sent form is the NAT. The NPU's
+ * own TCP window check is left off; it is given the window scale each side offered in its SYN.
+ */
+static int
+xa_fp_flow_create(struct xa_softc *sc, uint32_t conn, const struct xa_fp_slot *s,
+    const uint32_t *dirs, uint32_t n)
+{
+	const struct xa_fp_tuple *in = &s->in[0], *out = &s->out[0];
+	bool snat = in->saddr != out->saddr || in->sport != out->sport;
+	bool dnat = in->daddr != out->daddr || in->dport != out->dport;
+	uint8_t b[180] = {};
+	uint32_t i;
+
+	le32enc(b, conn);
+	le32enc(b + 4, s->rev | ((uint32_t)dnat << 19) | ((uint32_t)snat << 20) |
+	    (XA_FP_CONN_VERDICT_CUT_THRU << 21) | (XA_FP_CONN_VALID << 30));
+	if (in->proto == IPPROTO_TCP)
+		le32enc(b + 80, (1U << 3) | ((uint32_t)s->ws[1] << 16) | ((uint32_t)s->ws[0] << 24));
+	if (snat) {
+		memcpy(b + 84, &in->saddr, 4);
+		memcpy(b + 92, &out->saddr, 4);
+		memcpy(b + 102, &in->sport, 2);
+		memcpy(b + 106, &out->sport, 2);
+	}
+	if (dnat) {
+		memcpy(b + 88, &in->daddr, 4);
+		memcpy(b + 96, &out->daddr, 4);
+		memcpy(b + 100, &in->dport, 2);
+		memcpy(b + 104, &out->dport, 2);
+	}
+	le32enc(b + 112, n == 2 ? 3 : 1);
+	for (i = 0; i < n; i++)
+		xa_fp_mflow_fill(sc, b + 116 + 32 * i, conn, s->rev, dirs[i], s->d[dirs[i]].want);
+	sc->fp_n_create++;
+	return (xa_rpc_xfer(sc, XA_RPC_CMD_FLOW_CREATE_FP, b, sizeof(b), NULL, 0, NULL));
+}
+
+/*
+ * Control thread: programs what xa_fp_tx() queued and takes back connections that ended
+ * (FIN or RST seen, not seen by the host for fp_idle_s, offload switched off).
+ */
+static void
+xa_fp_work(void *arg, int pending __unused)
+{
+	struct xa_softc *sc = arg;
+	bool any = false;
+	uint32_t i;
+
+	if (sc->stopping || !sc->rpc_ready)
+		return;
+	for (i = 0; i < XA_FP_SLOTS; i++) {
+		struct xa_fp_slot *s = &sc->fp_slot[i], c;
+		uint32_t dirs[2], n = 0, k;
+		int r_nh = 0, r = 0;
+
+		mtx_lock(&sc->fp_lock);
+		if (!s->used) {
+			mtx_unlock(&sc->fp_lock);
+			continue;
+		}
+		if (!sc->fp_active || xa_fp_max_flows <= 0 ||
+		    (u_int)(ticks - s->t_seen) > (u_int)((s->have[0] && s->have[1]) ?
+		    MAX(10, xa_fp_idle_s) : XA_FP_HALF_S) * (u_int)hz)
+			s->dead = true;
+		c = *s;
+		s->d[0].pending = false;
+		s->d[1].pending = false;
+		mtx_unlock(&sc->fp_lock);
+
+		if (c.dead) {
+			uint8_t rq[8] = {}, rs[64] = {};
+			uint32_t rl = 0;
+
+			if (c.created) {
+				le32enc(rq, i);
+				le16enc(rq + 4, c.rev);
+				r = xa_rpc_xfer(sc, XA_RPC_CMD_CONN_RECLAIM_FP, rq, sizeof(rq), rs,
+				    sizeof(rs), &rl);
+				sc->fp_rc_reclaim = r;
+				if (r != 0)
+					sc->fp_n_err++;
+				if (sc->fp_n_reclaim++ < 8)
+					device_printf(sc->dev, "fp: reclaim conn=%u rev=%u ret=%d len=%u "
+					    "%32D\n", i, c.rev, r, rl, rs, " ");
+			}
+			/*
+			 * The revision follows the NPU's own count for this index, which moves
+			 * only when a connection it held is taken back.
+			 */
+			mtx_lock(&sc->fp_lock);
+			memset(s, 0, sizeof(*s));
+			s->rev = c.rev + (c.created ? 1 : 0);
+			mtx_unlock(&sc->fp_lock);
+			continue;
+		}
+		any = true;
+		for (k = 0; k < 2; k++) {
+			if (!c.d[k].pending)
+				continue;
+			r = xa_fp_nhop(sc, i, k, c.rev, &c.d[k]);
+			if (r != 0)
+				r_nh = r;
+			dirs[n++] = k;
+		}
+		if (n == 0)
+			continue;
+		sc->fp_rc_nhop = r_nh;
+		if (!c.created) {
+			r = xa_fp_flow_create(sc, i, &c, dirs, n);
+			sc->fp_rc_create = r;
+			if (sc->fp_n_create <= 8)
+				device_printf(sc->dev, "fp: flow create conn=%u rev=%u proto=%u "
+				    "%u.%u.%u.%u:%u -> %u.%u.%u.%u:%u nat=%s%s dirs=%u "
+				    "mflow=0x%08x/0x%08x lif=%u/%u nhop ret=%d create ret=%d\n",
+				    i, c.rev, c.in[0].proto,
+				    ((const uint8_t *)&c.in[0].saddr)[0], ((const uint8_t *)&c.in[0].saddr)[1],
+				    ((const uint8_t *)&c.in[0].saddr)[2], ((const uint8_t *)&c.in[0].saddr)[3],
+				    ntohs(c.in[0].sport),
+				    ((const uint8_t *)&c.in[0].daddr)[0], ((const uint8_t *)&c.in[0].daddr)[1],
+				    ((const uint8_t *)&c.in[0].daddr)[2], ((const uint8_t *)&c.in[0].daddr)[3],
+				    ntohs(c.in[0].dport),
+				    (c.in[0].saddr != c.out[0].saddr || c.in[0].sport != c.out[0].sport) ?
+				    "s" : "-",
+				    (c.in[0].daddr != c.out[0].daddr || c.in[0].dport != c.out[0].dport) ?
+				    "d" : "-", n, c.d[0].pending ? c.d[0].want : 0,
+				    c.d[1].pending ? c.d[1].want : 0, c.d[0].lif, c.d[1].lif, r_nh, r);
+		} else {
+			for (k = 0; k < n; k++) {
+				uint8_t m[32] = {};
+				int r1;
+
+				xa_fp_mflow_fill(sc, m, i, c.rev, dirs[k], c.d[dirs[k]].want);
+				r1 = xa_rpc_xfer(sc, XA_RPC_CMD_MFLOW_PROGRAM, m, sizeof(m), NULL, 0, NULL);
+				sc->fp_rc_mflow = r1;
+				if (r1 != 0)
+					r = r1;
+				if (sc->fp_n_mflow++ < 16)
+					device_printf(sc->dev, "fp: mflow program conn=%u dir=%u "
+					    "mflow=0x%08x lif=%u ret=%d\n", i, dirs[k],
+					    c.d[dirs[k]].want, c.d[dirs[k]].lif, r1);
+			}
+		}
+		if (r != 0 || r_nh != 0)
+			sc->fp_n_err++;
+		mtx_lock(&sc->fp_lock);
+		if (s->used && s->rev == c.rev) {
+			if (r == 0)
+				s->created = true;
+			for (k = 0; k < n; k++) {
+				/* on failure too: do not retry on every frame */
+				s->d[dirs[k]].prog = c.d[dirs[k]].want;
+				s->d[dirs[k]].t_prog = ticks;
+			}
+		}
+		mtx_unlock(&sc->fp_lock);
+	}
+	if (any && !sc->stopping)
+		taskqueue_enqueue_timeout(sc->ctq, &sc->fp_task, 2 * hz);
+}
+
+/* Tell the NPU to offload: state revisions, the live uid connections carry, the fw word. */
+static void
+xa_fp_apply(struct xa_softc *sc)
+{
+	uint8_t rev[2] = {}, uid[4] = {}, cfg[4];
+
+	le32enc(cfg, (uint32_t)xa_fp_cfg | XA_FP_FW_CFG_OFFLOAD);
+	sc->fp_ret[0] = xa_rpc_xfer(sc, XA_RPC_CMD_FW_STATE_REV_SET, rev, sizeof(rev), NULL, 0, NULL);
+	sc->fp_ret[1] = xa_rpc_xfer(sc, XA_RPC_CMD_FW_L3_FWD_STATE_REV_SET, rev, sizeof(rev), NULL,
+	    0, NULL);
+	sc->fp_rc_luid = xa_rpc_xfer(sc, XA_RPC_CMD_ADD_LIVE_UID, uid, sizeof(uid), NULL, 0, NULL);
+	sc->fp_ret[2] = xa_rpc_xfer(sc, XA_RPC_CMD_FW_CFG_PARAMS_SET, cfg, sizeof(cfg), NULL, 0, NULL);
+	sc->fp_cfg_sent = le32dec(cfg);
+	sc->fp_active = sc->fp_ret[0] == 0 && sc->fp_ret[1] == 0 && sc->fp_ret[2] == 0;
+	device_printf(sc->dev, "fp: enable: fw_state_rev ret=%d l3_fwd_rev ret=%d live_uid ret=%d "
+	    "fw_cfg=0x%x ret=%d -> offload %s\n", sc->fp_ret[0], sc->fp_ret[1], sc->fp_rc_luid,
+	    sc->fp_cfg_sent, sc->fp_ret[2], sc->fp_active ? "on" : "off");
+}
+
 /* Register a port's logical interface and its tag with the NPU, or mark it disabled. */
 static void
 xa_port_lif(struct xa_port *p, bool up)
@@ -1890,12 +2468,16 @@ xa_port_lif(struct xa_port *p, bool up)
 			device_printf(sc->dev, "rpc: platform '%.64s' version '%.64s' len=%u cores=%u "
 			    "max_ifaces=%u\n", sc->fp_pi, sc->fp_pi + 64, n, sc->fp_pi[193],
 			    sc->fp_pi[194]);
+		if (xa_fp_enable != 0)
+			xa_fp_apply(sc);
 	}
 	/* index: vlan id 0, interface id from bit 12 */
 	le32enc(lif, (uint32_t)p->lif << 12);
 	memcpy(lif + 4, p->mac, ETHER_ADDR_LEN);
 	le16enc(lif + 10, (uint16_t)if_getmtu(p->ifp));
-	le16enc(lif + 12, XA_LIF_FWD_MODE_L3 | (up ? 0 : 0x4));
+	p->lif_l2 = xa_fp_enable != 0 && xa_fp_lif_l2 != 0 &&
+	    (if_getflags(p->ifp) & (IFF_PROMISC | IFF_PPROMISC)) != 0;
+	le16enc(lif + 12, (p->lif_l2 ? XA_LIF_FWD_MODE_L2 : XA_LIF_FWD_MODE_L3) | (up ? 0 : 0x4));
 	lif[14] = 1;
 	mask = !up ? XA_LIF_M_ADMIN_DISABLED : p->lif_added ? XA_LIF_M_UPDATE : 0xff;
 	le16enc(lif + 16, mask);
@@ -1997,6 +2579,9 @@ xa_port_sync(void *arg, int pending __unused)
 				device_printf(sc->dev, "%s: promiscuous %s\n", if_name(p->ifp),
 				    promisc ? "on" : "off");
 			}
+			/* a bridge member is registered in layer-2 mode when offload is on */
+			if (xa_fp_enable != 0 && xa_fp_lif_l2 != 0 && sc->rpc_ready && p->lif_l2 != promisc)
+				xa_port_lif(p, true);
 		}
 	}
 	free(rep, M_DEVBUF);
@@ -2370,6 +2955,27 @@ xa_sysctl_status(SYSCTL_HANDLER_ARGS)
 	sbuf_printf(&sb, "boot_hold=%d ", sc->hook_on);
 	sbuf_printf(&sb, "rpc: ready=%d failed=%d platform_read=%d len=%u\n", sc->rpc_ready,
 	    sc->rpc_failed, sc->fp_pi_ret, sc->fp_pi_len);
+	sbuf_printf(&sb, "fp: enable=%d active=%d cfg=0x%x ret=%d/%d/%d live_uid=%d rx_meta=%ju "
+	    "rx_flow=%ju last_flow=%u\n", xa_fp_enable, sc->fp_active,
+	    sc->fp_cfg_sent, sc->fp_ret[0], sc->fp_ret[1], sc->fp_ret[2], sc->fp_rc_luid,
+	    (uintmax_t)sc->fp_rx_meta, (uintmax_t)sc->fp_rx_flow, sc->fp_rx_last_flow & 0x1ffffff);
+	sbuf_printf(&sb, "fp_prog: max_flows=%d tagged=%ju tx_echo=%ju nhop=%u(%d) create=%u(%d) "
+	    "mflow=%u(%d) reclaim=%u(%d) err=%u no_ws=%ju npu_frames=%ju\n", xa_fp_max_flows,
+	    (uintmax_t)sc->fp_tagged,
+	    (uintmax_t)sc->fp_tx_echo, sc->fp_n_nhop, sc->fp_rc_nhop, sc->fp_n_create,
+	    sc->fp_rc_create, sc->fp_n_mflow, sc->fp_rc_mflow, sc->fp_n_reclaim, sc->fp_rc_reclaim,
+	    sc->fp_n_err, (uintmax_t)sc->fp_no_ws, (uintmax_t)sc->fp_npu_frames);
+	for (i = 0; i < XA_FP_SLOTS; i++) {
+		const struct xa_fp_slot *s = &sc->fp_slot[i];
+
+		if (!s->used)
+			continue;
+		sbuf_printf(&sb, "fp_conn%u: rev=%u created=%d dead=%d proto=%u dirs=%d%d ws=%d:%u/%d:%u "
+		    "prog=0x%08x/0x%08x lif=%u/%u seen=%us\n", i, s->rev, s->created, s->dead,
+		    s->in[0].proto, s->have[0], s->have[1], s->ws_ok[0], s->ws[0], s->ws_ok[1], s->ws[1],
+		    s->d[0].prog, s->d[1].prog,
+		    s->d[0].lif, s->d[1].lif, (u_int)(ticks - s->t_seen) / (u_int)hz);
+	}
 	for (i = 0; sc->dq_enabled && i < sc->dq_nq; i++)
 		sbuf_printf(&sb, "rxq%u: rx prod=%u cons=%u bp prod=%u cons=%u pkts=%ju\n", i,
 		    xa_idx_read(sc, sc->dq_q[i].idx_rx), xa_idx_read(sc, sc->dq_q[i].idx_rx + 1),
@@ -2432,6 +3038,7 @@ xa_detach(device_t dev)
 		taskqueue_drain(sc->ctq, &sc->dp_init_task);
 		taskqueue_drain(sc->ctq, &sc->port_task);
 		taskqueue_drain_timeout(sc->ctq, &sc->link_task);
+		taskqueue_drain_timeout(sc->ctq, &sc->fp_task);
 		taskqueue_free(sc->ctq);
 		sc->ctq = NULL;
 	}
@@ -2442,6 +3049,7 @@ xa_detach(device_t dev)
 	xa_dma_free(&sc->rpc_buf[1]);
 	if (mtx_initialized(&sc->dq_tx_lock)) {
 		mtx_destroy(&sc->dq_tx_lock);
+		mtx_destroy(&sc->fp_lock);
 		sx_destroy(&sc->mgmt_lock);
 		sx_destroy(&sc->rpc_lock);
 	}
@@ -2491,6 +3099,7 @@ xa_attach(device_t dev)
 	TIMEOUT_TASK_INIT(sc->tq, &sc->mg_poll_task, 0, xa_mg_poll, sc);
 	TIMEOUT_TASK_INIT(sc->tq, &sc->dp_poll_task, 0, xa_dp_poll, sc);
 	mtx_init(&sc->dq_tx_lock, "xgs_armada tx", NULL, MTX_DEF);
+	mtx_init(&sc->fp_lock, "xgs_armada fp", NULL, MTX_DEF);
 	sx_init(&sc->mgmt_lock, "xgs_armada mgmt");
 	sx_init(&sc->rpc_lock, "xgs_armada rpc");
 	sc->ctq = taskqueue_create("xgs_armada_ctl", M_WAITOK, taskqueue_thread_enqueue, &sc->ctq);
@@ -2498,6 +3107,7 @@ xa_attach(device_t dev)
 	TASK_INIT(&sc->dp_init_task, 0, xa_dp_init, sc);
 	TASK_INIT(&sc->port_task, 0, xa_port_sync, sc);
 	TIMEOUT_TASK_INIT(sc->ctq, &sc->link_task, 0, xa_link_poll, sc);
+	TIMEOUT_TASK_INIT(sc->ctq, &sc->fp_task, 0, xa_fp_work, sc);
 
 	pci_enable_busmaster(dev);
 	sc->rid0 = PCIR_BAR(0);

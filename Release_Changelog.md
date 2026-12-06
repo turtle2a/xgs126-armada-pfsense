@@ -4,6 +4,16 @@
 
 Newest entries first. Release-level changes only.
 
+## v1.1.0-alpha
+
+- **NPU flow offload (fast path).** The NPU forwards established IPv4 TCP and UDP connections between its ports by itself; pfSense handles the start of each connection and the NPU carries the rest. On by default after `install.sh`. Tested on an XGS 126: iperf3 through the firewall and NAT at 941 Mbit/s in each direction while pfSense saw about 2 packets a second and its CPU was idle.
+- Up to 8 connections are held by the NPU at a time (`hw.xgs_armada.fp_max_flows`); a connection is taken back when it ends or after 5 minutes unseen by pfSense.
+- `scripts/npu-offload.sh status|enable|disable`: the switch (it applies from the next restart). The NPU status page has the same switch and lists the connections the NPU holds.
+- `scripts/tests/npu-path-check.sh [seconds]`: says whether a running transfer takes the host path or the fast path.
+- `npu-check.sh` and `npu-quick.sh` report the offload state.
+- A reboot is enough to start a newly installed module; the full power-off is no longer asked for.
+- Not tested: UDP, port forwards, several clients, more than 8 connections at once, long runs. Not offloaded: IPv6, fragments, traffic between two LAN ports.
+
 ## v1.0.0-alpha
 
 - First release: `xgs_armada`, a FreeBSD driver for the Armada NPU (`11ab:7080`) of the XGS 126, ported from the Linux driver of the xgs126-armada-linux project. Prebuilt for pfSense CE 2.9.2.

@@ -10,7 +10,7 @@
 - Action on a missed NPU keep-alive.
 - Media and speed reporting per port (`ifconfig` shows no media line).
 - Test the SFP ports F1 and F2 with a module, VLANs, IPv6, several clients, long runs.
-- Test a restart after `uninstall.sh` (the removal itself is tested), the Updates page and `repo-update.sh` on the appliance.
+- Test on the appliance: the configuration clean-up of `uninstall.sh` and a restart after it; the boot guard with a port missing; the Updates page and `repo-update.sh`. (The same clean-up and guard passed a dry run and a normal restart on an XGS 2300 in the OCTEON project.)
 - Test whether an ordinary reboot is enough straight after installing a new module (only a full power-off is tested there).
 - NPU status page: add the offload switches and offload tests once the driver has offload.
 - Test `scripts/xgs-armada-module-ctl.sh disable` and `enable` on the appliance.

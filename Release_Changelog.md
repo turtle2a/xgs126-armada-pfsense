@@ -14,3 +14,9 @@ Newest entries first. Release-level changes only.
 - Updates page (`/xgs_repo_update.php`) and `repo-update.sh`: not yet tested on this appliance.
 - Tested on an XGS 126: WAN by DHCP, LAN bridge of 13 ports, NAT to the internet, iperf3 about 940 Mbit/s each way through the host. Open: an occasional one-second dip in the download direction.
 - Not included: NPU flow offload, interrupts, jumbo frames. See [TODO.md](TODO.md).
+
+Added after the first publication, not yet tested on an XGS 126:
+
+- `uninstall.sh` also takes the `mvpN` ports out of the pfSense configuration (the LAN bridge, optional interfaces, WAN or LAN on an `mvpN` port, with their DHCP servers, rules, gateways and NAT rules), after saving a copy in `/root`, so the firewall does not stop at the next start-up. `--keep-config` leaves the configuration alone.
+- Boot guard (`boot_guard/`, installed as `/etc/rc.custom_boot_early`): an assigned NPU port that is missing no longer stops the start-up at the interface assignment prompt.
+- `repo-update.sh` says plainly when files changed by hand block an update, and how to set them aside.

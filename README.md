@@ -119,11 +119,15 @@ With a `git clone` install, `https://<firewall>/xgs_repo_update.php` shows the i
 
 To run it at boot it needs the pfSense **Shellcmd** package, which must be installed **first** (`pfSense-pkg-Shellcmd`, from System > Package Manager > Available Packages). Add an entry of type `shellcmd` with `/bin/sh` and the full path to the script. Without the package, run it by hand once the interfaces are up. Automation this way is untested.
 
+## Boot guard
+
+pfSense stops at start-up and asks for the interface assignment when an assigned interface is missing, and answering that drops the others. `install.sh` installs a small guard, `/etc/rc.custom_boot_early`, that makes an empty stand-in for an assigned `mvpN` port that is not there (driver removed, drive started in another appliance), so pfSense starts normally and you set things up afterwards in the web interface. See [boot_guard/README.md](boot_guard/README.md).
+
 ## Uninstall
 
     /bin/sh ./uninstall.sh
 
-See [uninstall_readme.md](uninstall_readme.md). Unassign the `mvpN` ports in pfSense first.
+It also takes the `mvpN` ports out of the pfSense configuration (the LAN bridge, optional interfaces on `mvpN` ports, their DHCP servers and rules), after saving a copy in `/root`, so the firewall does not wait for them at the next start-up. WAN or LAN on an `mvpN` port is taken out too, as long as an interface on another port is left to start with; the firewall then has no WAN until you assign one. See [uninstall_readme.md](uninstall_readme.md).
 
 ## Vulnerabilities
 
@@ -135,10 +139,11 @@ See [vulnerabilities/docs/vulnerability-mitigation.md](vulnerabilities/docs/vuln
 | --- | --- |
 | `driver/` | `xgs_armada.c`, the prebuilt module with its checksum and kernel version, `install.sh` |
 | `scripts/` | `xgs-armada-module-ctl.sh` (recovery: driver off or on at start-up) and `tests/`: `npu-check.sh` (health check), `npu-quick.sh` (throughput check), `xgs-collect.sh` (test record) |
-| `install.sh`, `uninstall.sh`, `preflight.sh` | install, remove, read-only check |
+| `install.sh`, `uninstall.sh`, `uninstall_config.php`, `preflight.sh` | install, remove (with its configuration clean-up), read-only check |
 | `lan_bridge/` | the LAN bridge page |
 | `repo_update/`, `repo-update.sh` | the Updates page and its script |
 | `boot_loader/` | loader settings |
+| `boot_guard/` | keeps pfSense from stopping at start-up when an assigned NPU port is missing |
 | `startup_scripts/` | optional per-interface option script, an example |
 | `Network and Ports/` | port table and cabling during installation |
 | `Commissioning and Performance Results/` | test and throughput results of the bring-up; the captured output is in `results/` |

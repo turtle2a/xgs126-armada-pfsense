@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# 2026 turtle2a <354865938+turtle2a@users.noreply.github.com>
+#
+# XGS-BOOT-GUARD
+# pfSense runs /etc/rc.custom_boot_early before it checks that every assigned interface
+# exists. If an NPU port (octepN, mvpN) is assigned but is not there, and no driver is about
+# to make it, an empty stand-in interface with that name is made here. pfSense then starts
+# normally, with that port showing no carrier, instead of stopping on the console to ask for
+# the interface assignment. The configuration is not changed.
+CFG=${XGS_GUARD_CFG:-/cf/conf/config.xml}
+IFCONFIG=${XGS_GUARD_IFCONFIG:-/sbin/ifconfig}
+SYSCTL=${XGS_GUARD_SYSCTL:-/sbin/sysctl}
+
+[ -r "${CFG}" ] || exit 0
+HAVE=" $(${IFCONFIG} -l) "
+
+# a driver that found its NPU makes the ports itself, perhaps late: leave its names alone
+driver_has() {
+	case "$1" in
+	octep*) ${SYSCTL} -n dev.xgs_octep.0.%desc >/dev/null 2>&1 ;;
+	mvp*) ${SYSCTL} -n dev.xgs_armada.0.%desc >/dev/null 2>&1 ;;
+	*) return 1 ;;
+	esac
+}
+
+NAMES=$(/usr/bin/sed -n 's#^[[:space:]]*<if>\(octep[0-9][0-9]*\)\(\.[0-9][0-9]*\)*</if>.*#\1#p; s#^[[:space:]]*<if>\(mvp[0-9][0-9]*\)\(\.[0-9][0-9]*\)*</if>.*#\1#p' "${CFG}" | /usr/bin/sort -u)
+for n in ${NAMES}; do
+	case "${HAVE}" in *" ${n} "*) continue ;; esac
+	if driver_has "${n}"; then
+		echo "xgs boot guard: ${n} is missing but its driver is attached; left to the driver"
+		continue
+	fi
+	t=$(${IFCONFIG} tap create 2>/dev/null) || { echo "xgs boot guard: no stand-in for ${n} (tap create failed)"; continue; }
+	if ${IFCONFIG} "${t}" name "${n}" >/dev/null 2>&1; then
+		echo "xgs boot guard: ${n} is assigned but not present; stand-in made so the start-up continues"
+	else
+		${IFCONFIG} "${t}" destroy >/dev/null 2>&1
+		echo "xgs boot guard: no stand-in for ${n} (rename failed)"
+	fi
+done
+exit 0

@@ -6,7 +6,21 @@ Results of the first bring-up of the `xgs_armada` driver on a Sophos XGS 126 run
 
 Test set-up: management over a USB Ethernet adapter, WAN on Port 10 (`mvp3`) by DHCP, a Linux client on Port 2 (`mvp7`), an iperf3 server on the WAN side.
 
-## Summary
+## Acceleration and performance at a glance
+
+| | Result |
+| --- | --- |
+| NPU flow offload (acceleration) | **Not available: 0% of traffic is forwarded by the NPU.** The driver does not switch it on; it is not ported yet. |
+| Path taken by traffic | Host CPU, 100%. Measured: about 88,000 frames a second each way pass through the host during a full-rate iperf3 run, which is every frame of the stream. |
+| Throughput through the firewall and NAT, one TCP stream | **Pass:** about 940 Mbit/s each way (942 up, 941 and 943 down over 20 s) |
+| Host CPU at that rate | About 11% over all four cores; busiest core 16 to 33%; the driver's thread up to 40% of one core |
+| Frames dropped by the driver at that rate | **Pass:** 0 on transmit, 0 on receive |
+| Check scripts | **Pass:** `npu-check.sh` all ok; `npu-quick.sh` verdict PASS (host path, no drops) |
+| Open | An occasional dip of about a second in the download direction, three of seven runs; cause not found |
+
+For comparison, the Linux driver for the same appliance, with the NPU fast path on, gives about 942 Mbit/s with the host CPU idle. Here the rate is the same and the host does the work.
+
+## Summary by stage
 
 | Stage | What was added | Test | Result |
 | --- | --- | --- | --- |

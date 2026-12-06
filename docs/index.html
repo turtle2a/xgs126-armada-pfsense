@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pfSense CE on Sophos XGS 126: Armada NPU FreeBSD driver (xgs_armada)</title>
+<meta name="description" content="Run pfSense CE on a Sophos XGS 126 (XGS126). Open-source FreeBSD driver and install tools for the Marvell Armada NPU found in the XGS 87, 107, 116, 126, 136 and 138: the 14 front ports as mvpN interfaces, LAN bridge page, NAT working. Only the XGS 126 is tested. GPL-2.0.">
+<meta name="keywords" content="Sophos XGS 126, XGS126, XGS-126, Sophos XGS 116, XGS116, Sophos XGS 136, XGS136, Sophos XGS 107, XGS107, Sophos XGS 87, XGS87, Sophos XGS pfSense, install pfSense on Sophos XGS, pfSense CE, Marvell Armada, FreeBSD driver, xgs_armada, NPU, firewall, router, open source">
+<link rel="canonical" href="https://turtle2a.github.io/xgs126-armada-pfsense/">
+<style>
+body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#222}
+code,pre{background:#f3f3f3;border-radius:4px}
+code{padding:.1em .3em}
+pre{padding:.8em;overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #ccc;padding:.35em .6em;text-align:left}
+</style>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"xgs_armada: pfSense CE on Sophos XGS 126","description":"FreeBSD kernel driver for the Marvell Armada NPU (PCI 11ab:7080) in the Sophos XGS 126 and related models. Tested on the XGS 126 only.","codeRepository":"https://github.com/turtle2a/xgs126-armada-pfsense","programmingLanguage":"C","license":"https://spdx.org/licenses/GPL-2.0-only.html","runtimePlatform":"pfSense CE 2.9.2 (FreeBSD 16.0-CURRENT)","url":"https://turtle2a.github.io/xgs126-armada-pfsense/"}
+</script>
+</head>
+<body>
+<h1>pfSense CE on the Sophos XGS 126</h1>
+<p>An open-source FreeBSD kernel driver, <code>xgs_armada</code>, for the Marvell Armada
+network processor (PCI <code>11ab:7080</code>) in the Sophos XGS 126. It lets
+pfSense CE use the front ports as <code>mvpN</code> interfaces. The driver is
+ported from our own Linux driver for the same appliance and is licensed under the GNU General Public License v2.0 (GPL-2.0).</p>
+<p><a href="https://turtle2a.github.io/">All projects</a> &middot; <a href="https://github.com/turtle2a/xgs126-armada-pfsense">Source, install guide on GitHub</a>
+&middot; License: <a href="https://github.com/turtle2a/xgs126-armada-pfsense/blob/main/LICENSE">GNU General Public License v2.0</a></p>
+<pre>git clone https://github.com/turtle2a/xgs126-armada-pfsense.git</pre>
+
+<h2>Status</h2>
+<table>
+<tr><th>Item</th><th>State</th></tr>
+<tr><td>NPU handshake, port discovery, loading at start-up</td><td>working</td></tr>
+<tr><td><code>mvp</code> interfaces for the 14 front ports, RX, TX, NAT</td><td>working</td></tr>
+<tr><td>LAN bridge page: several ports as one LAN with DHCP</td><td>working</td></tr>
+<tr><td>iperf3 through the firewall, one TCP stream</td><td>about 940 Mbit/s each way, through the host</td></tr>
+<tr><td>NPU flow offload / acceleration</td><td>not in this driver yet</td></tr>
+<tr><td>SFP ports F1 and F2 with a module, VLANs, IPv6</td><td>not tested yet</td></tr>
+</table>
+
+<h2>Sophos XGS models</h2>
+<p>These Sophos XGS firewalls use the same Armada NPU family. Only the
+XGS 126 has been tested with pfSense CE; the others are inferred from the
+vendor spec files, so treat them as untested.</p>
+<table>
+<tr><th>Model</th><th>pfSense CE status</th></tr>
+<tr><td>Sophos XGS 126 (XGS126)</td><td><strong>tested</strong></td></tr>
+<tr><td>Sophos XGS 116, 136, 138 and the w variants</td><td>untested</td></tr>
+<tr><td>Sophos XGS 87, 107 and the w variants</td><td>untested</td></tr>
+<tr><td>Sophos XGS 2100 to 3300 (OCTEON TX)</td><td>different NPU: see <a href="https://turtle2a.github.io/xgs-octeon-pfsense/">xgs-octeon-pfsense</a></td></tr>
+</table>
+<p>Details for the appliance spec files:
+<a href="https://github.com/turtle2a/xgs126-armada-pfsense/blob/main/docs/compatible-appliances.md">compatible appliances</a>.</p>
+
+<h2>You need (mandatory)</h2>
+<ul>
+<li>A USB Ethernet adapter that FreeBSD supports (tested: ASIX AX88772A). It is the only
+network port until the driver is installed, and the management port afterwards.</li>
+<li>A donor PC install: pfSense CE is installed onto the drive in a donor PC, and the
+adapter, the serial console and SSH are set up there, before the drive goes into the
+appliance. The appliance has no video output.</li>
+<li>A serial console cable, and pfSense CE 2.9.2.</li>
+</ul>
+
+<h2>Quick start</h2>
+<ol>
+<li>Install pfSense CE on the appliance's drive in a donor PC and set up the USB
+Ethernet adapter, the serial console and SSH there:
+<a href="https://github.com/turtle2a/xgs126-armada-pfsense/blob/main/docs/install-requirements.md">install requirements</a>.</li>
+<li>Get the project onto the firewall, in <code>/home</code>:
+<pre>git clone https://github.com/turtle2a/xgs126-armada-pfsense.git</pre>
+and run, as root, from its folder:
+<pre>/bin/sh ./install.sh</pre></li>
+<li>Power the appliance off and on. The start-up waits for the NPU. Check:
+<pre>/sbin/sysctl -n dev.xgs_armada.0.status</pre></li>
+<li>Assign the <code>mvp</code> ports in pfSense, or tick them on the LAN bridge page, and
+configure NAT, firewall and routing as on any pfSense install.</li>
+</ol>
+<p>Full steps, the port table and recovery are in the
+<a href="https://github.com/turtle2a/xgs126-armada-pfsense#readme">README</a>.</p>
+
+<h2>Not affiliated</h2>
+<p>This is an independent community project. Sophos, pfSense, Netgate and
+Marvell are trademarks of their owners.</p>
+</body>
+</html>

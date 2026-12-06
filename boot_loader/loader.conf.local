@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# 2026 turtle2a <354865938+turtle2a@users.noreply.github.com>
+#
+# Lines for /boot/loader.conf.local. install.sh adds the first one; the others are optional
+# and show the defaults.
+
+xgs_armada_load="YES"
+
+# start-up waits this long, at most, for the port interfaces (seconds)
+#hw.xgs_armada.boot_hold_s="300"
+# receive queues
+#hw.xgs_armada.rx_queues="4"
+# poll interval while no frames arrive (ms); also a sysctl that can be changed live
+#hw.xgs_armada.poll_idle_ms="1"
+# 0: attach to the NPU but start nothing (for fault finding)
+#hw.xgs_armada.autostart="1"

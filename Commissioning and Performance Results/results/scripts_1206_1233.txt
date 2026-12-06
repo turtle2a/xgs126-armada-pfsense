@@ -1,0 +1,46 @@
+# Test scripts run on the appliance, 6 Dec, module p6. Download direction, iperf3 -t 20 -R -C cubic
+# from a client on Port 2 through the LAN bridge and NAT. The last sample of each run covers
+# the end of the iperf3 run. (This run of npu-quick.sh also printed an Mbit/s estimate per
+# sample; it counted acknowledgements as full frames, was wrong, and has been removed.)
+
+$ /bin/sh npu-check.sh
+xgs_armada check
+  [ ok ] driver loaded
+  [ ok ] build 2026-12-06-p6
+  [ ok ] handshake with the NPU
+  [ ok ] heartbeat running
+  [ ok ] data path up (stage 6)
+  [ ok ] 16 ports
+  [ ok ] no frames dropped on transmit
+  [ ok ] no frames dropped on receive
+  [ ok ] 2 faceplate port(s) open with link
+  [ ok ] installed module matches the pinned checksum
+  [ ok ] loaded at start-up (loader.conf.local)
+  [note] NPU flow offload: not in this driver yet (host path)
+RESULT: PASS
+
+$ /bin/sh npu-quick.sh 20 4
+npu-quick v1 (host CPU per sample; host path, no NPU offload in this driver)
+settings: stage=6 ports=16 queues=4 poll_idle_ms=1
+READY: start iperf3 on the LAN client now (20s, 4 samples)
+sample 1/4 (+5s): HOST CPU 11% (busiest core cpu3 16%)  |  frames/s rx=87503 tx=87500
+sample 2/4 (+10s): HOST CPU 11% (busiest core cpu1 16%)  |  frames/s rx=87655 tx=87658
+sample 3/4 (+15s): HOST CPU 11% (busiest core cpu3 17%)  |  frames/s rx=88238 tx=88241
+sample 4/4 (+20s): HOST CPU 5% (busiest core cpu1 14%)  |  frames/s rx=41402 tx=41402
+LOAD over the window: HOST CPU 9% (busiest core cpu1 13%)
+frames: rx=1523997 tx=1524014 dropped on transmit=0 dropped on receive=0
+VERDICT: PASS - host path, no drops in the driver (lowest sample 41402 frames/s)
+
+$ /bin/sh npu-quick.sh 20 4
+sample 1/4 (+5s): HOST CPU 11% (busiest core cpu3 33%)  |  frames/s rx=87935 tx=87934
+sample 2/4 (+10s): HOST CPU 11% (busiest core cpu3 24%)  |  frames/s rx=87913 tx=87908
+sample 3/4 (+15s): HOST CPU 11% (busiest core cpu3 30%)  |  frames/s rx=87859 tx=87864
+sample 4/4 (+20s): HOST CPU 3% (busiest core cpu0 5%)  |  frames/s rx=22445 tx=22445
+LOAD over the window: HOST CPU 9% (busiest core cpu3 23%)
+frames: rx=1430768 tx=1430769 dropped on transmit=0 dropped on receive=0
+VERDICT: PASS - host path, no drops in the driver (lowest sample 22445 frames/s)
+
+$ /bin/sh ../xgs-armada-module-ctl.sh status
+at start-up: enabled
+now: loaded
+module file: /boot/modules/xgs_armada.ko

@@ -1,0 +1,44 @@
+# down2_1206_120554: iperf3 download direction, 20 s, one TCP stream, client on Port 2, through the LAN bridge and NAT
+# driver counters that moved in each 1 s sample (frames)
+001 12:05:55 
+002 12:05:56 [rx] +2 [tx] +2 
+003 12:05:57 [rx] +2 [tx] +2 
+004 12:05:58 [rx] +2 [tx] +2 
+005 12:05:59 [rx] +3 [tx] +3 
+006 12:06:00 [rx] +2 [tx] +2 
+007 12:06:01 [rx] +2 [tx] +2 
+008 12:06:02 [rx] +2 [tx] +2 
+009 12:06:03 [rx] +10596 [tx] +10582 
+010 12:06:04 [rx] +90641 [tx] +90655 
+011 12:06:05 [rx] +90450 [tx] +90449 
+012 12:06:06 [rx] +90466 [tx] +90466 
+013 12:06:07 [rx] +90570 [tx] +90571 
+014 12:06:08 [rx] +90376 [tx] +90376 
+015 12:06:09 [rx] +90377 [tx] +90377 
+016 12:06:10 [rx] +90237 [tx] +90200 
+017 12:06:11 [rx] +90229 [tx] +90266 
+018 12:06:12 [rx] +90215 [tx] +90177 
+019 12:06:13 [rx] +89922 [tx] +89959 
+020 12:06:14 [rx] +89437 [tx] +89438 
+021 12:06:15 [rx] +89693 [tx] +89693 
+022 12:06:16 [rx] +89542 [tx] +89541 
+023 12:06:17 [rx] +89589 [tx] +89590 
+024 12:06:18 [rx] +89671 [tx] +89626 
+025 12:06:20 [rx] +89572 [tx] +89616 
+026 12:06:21 [rx] +89755 [tx] +89723 
+027 12:06:22 [rx] +90512 [tx] +90544 
+028 12:06:23 [rx] +90797 [tx] +90798 
+029 12:06:24 [rx] +23506 [tx] +23506 
+030 12:06:25 [rx] +2 [tx] +2 
+
+# driver status after the run
+datapath: stage=6 err=0 () giu_ready=1 giu_link=1 keepalives=267 buf_sz=9304 queues=4 enabled=1 nwa_ready=1 ports=16 rx=2627073 rx_notag=0 rx_down=0 rx_badcookie=0 tx=2627109 tx_drop=0
+rxq0: rx prod=812 cons=812 bp prod=811 cons=1024 pkts=66348
+rxq1: rx prod=1440 cons=1440 bp prod=1439 cons=1792 pkts=814496
+rxq2: rx prod=727 cons=727 bp prod=726 cons=1024 pkts=121559
+rxq3: rx prod=606 cons=606 bp prod=605 cons=768 pkts=1624670
+txq: prod=1573 cons=1573
+
+# busiest kernel threads, highest share of one core seen in the run
+39.79%  kernel{xgs_armada0}
+35.74%  intr{swi1: netisr 3}

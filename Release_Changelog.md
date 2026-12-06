@@ -1,0 +1,16 @@
+# Release Changelog
+
+2026 turtle2a &lt;354865938+turtle2a@users.noreply.github.com&gt;
+
+Newest entries first. Release-level changes only.
+
+## v1.0.0-alpha
+
+- First release: `xgs_armada`, a FreeBSD driver for the Armada NPU (`11ab:7080`) of the XGS 126, ported from the Linux driver of the xgs126-armada-linux project. Prebuilt for pfSense CE 2.9.2.
+- The 14 faceplate ports appear as `mvpN` interfaces; the module loads at start-up and the start-up waits for the ports.
+- `install.sh`, `uninstall.sh`, `preflight.sh` (read-only check), `scripts/xgs-armada-module-ctl.sh` (recovery), and test scripts in `scripts/tests/`: `npu-check.sh` (health check), `npu-quick.sh` (throughput check), `xgs-collect.sh` (test record).
+- LAN bridge page (`/xgs_lan_bridge.php`): several ports as one LAN with DHCP. Every ticked port carries clients. The page keeps its last settings and offers them again if the bridge is lost from the configuration.
+- NPU status page (`/xgs_armada_status.php`): driver state, ports, live frame rates, idle poll setting, and a button that gathers a test record.
+- Updates page (`/xgs_repo_update.php`) and `repo-update.sh`: not yet tested on this appliance.
+- Tested on an XGS 126: WAN by DHCP, LAN bridge of 13 ports, NAT to the internet, iperf3 about 940 Mbit/s each way through the host. Open: an occasional one-second dip in the download direction.
+- Not included: NPU flow offload, interrupts, jumbo frames. See [TODO.md](TODO.md).

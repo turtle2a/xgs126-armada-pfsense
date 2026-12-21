@@ -31,3 +31,53 @@ Boot loader file:
 | `net.inet.tcp.syncache.bucketlimit` | | 100 |
 
 Change the socket buffer settings together: `net.inet.udp.recvspace` and the TCP sizes must not be larger than `kern.ipc.maxsockbuf`, or new sockets on the firewall fail.
+
+
+
+| Tunable | Default | Used |
+
+net.isr.bindthreads="1"  | 0 | 1 |
+
+
+* Only benefits Armada NPU Appliance tested (xgs126) ,works in conjunction with net.isr.maxthreads="-1"
+
+
+* With the standard pfsense install this is not enabled.
+
+
+# Bind Threads OFF ;
+
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-20.00  sec  1.84 GBytes   792 Mbits/sec   40             sender
+[  5]   0.00-20.00  sec  1.84 GBytes   790 Mbits/sec                  receiver
+
+
+# Bind Threads OFF ; Multi Thread - 10 Threads ;
+
+
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-20.00  sec  2.16 GBytes   928 Mbits/sec   16             sender
+[  5]   0.00-20.00  sec  2.16 GBytes   927 Mbits/sec                  receiver
+
+
+
+# Bind Threads ON ;
+
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-20.00  sec  2.13 GBytes   913 Mbits/sec   18             sender
+[  5]   0.00-20.00  sec  2.12 GBytes   912 Mbits/sec                  receiver
+
+
+
+# Bind Threads ON ; Multi Thread - 10 Threads ;
+
+
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-20.00  sec  2.19 GBytes   940 Mbits/sec    0             sender
+[  5]   0.00-20.00  sec  2.19 GBytes   939 Mbits/sec                  receiver
+
+
+
+* net.isr.bindthreads="1" tested on the Octeon xgs2300 appliance with currently developed driver ,results indicated a degraded performance outcome.
+ 
+

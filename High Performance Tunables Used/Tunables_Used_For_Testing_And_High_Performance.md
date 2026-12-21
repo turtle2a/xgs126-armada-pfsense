@@ -48,7 +48,9 @@ net.isr.bindthreads="1"  | 0 | 1 |
 # Bind Threads OFF ;
 
 [ ID] Interval           Transfer     Bitrate         Retr
+
 [  5]   0.00-20.00  sec  1.84 GBytes   792 Mbits/sec   40             sender
+
 [  5]   0.00-20.00  sec  1.84 GBytes   790 Mbits/sec                  receiver
 
 
@@ -56,7 +58,9 @@ net.isr.bindthreads="1"  | 0 | 1 |
 
 
 [ ID] Interval           Transfer     Bitrate         Retr
+
 [  5]   0.00-20.00  sec  2.16 GBytes   928 Mbits/sec   16             sender
+
 [  5]   0.00-20.00  sec  2.16 GBytes   927 Mbits/sec                  receiver
 
 
@@ -64,7 +68,9 @@ net.isr.bindthreads="1"  | 0 | 1 |
 # Bind Threads ON ;
 
 [ ID] Interval           Transfer     Bitrate         Retr
+
 [  5]   0.00-20.00  sec  2.13 GBytes   913 Mbits/sec   18             sender
+
 [  5]   0.00-20.00  sec  2.12 GBytes   912 Mbits/sec                  receiver
 
 
@@ -73,7 +79,9 @@ net.isr.bindthreads="1"  | 0 | 1 |
 
 
 [ ID] Interval           Transfer     Bitrate         Retr
+
 [  5]   0.00-20.00  sec  2.19 GBytes   940 Mbits/sec    0             sender
+
 [  5]   0.00-20.00  sec  2.19 GBytes   939 Mbits/sec                  receiver
 
 

@@ -87,5 +87,49 @@ net.isr.bindthreads="1"  | 0 | 1 |
 
 
 * net.isr.bindthreads="1" tested on the Octeon xgs2300 appliance with currently developed driver ,results indicated a degraded performance outcome.
+
  
+# UDP Performance - Bind threads ON/OFF
+
+
+* Note trade-off and orthogonal results compared with tcp results.
+
+
+# BIND THREADS - ON ;
+
+-Shapers on (lan and wan) ,IDS both on 
+
+
+iperf3 -c 10.10.10.2 -B 192.168.1.10 -p 5201 -t 10 -u -R P 10 -C cubic
+
+[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams
+ 
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams
+[  5]   0.00-10.00  sec  1.25 MBytes  1.05 Mbits/sec  0.000 ms  0/906 (0%)  sender
+[  5]   0.00-10.00  sec  1.25 MBytes  1.05 Mbits/sec  0.025 ms  0/906 (0%)  receiver
+
+iperf Done.
+
+
+
+# BIND THREADS - OFF ;
+
+
+-Shapers On (lan and wan) ,IDS both on
+
+
+iperf3 -c 10.10.10.2 -B 192.168.1.10 -p 5201 -t 10 -u -R P 10 -C cubic
+
+Reverse mode, remote host 10.10.10.2 is sending
+
+
+[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams
+ 
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams
+[  5]   0.00-10.00  sec  1.25 MBytes  1.05 Mbits/sec  0.000 ms  0/906 (0%)  sender
+[  5]   0.00-10.00  sec  1.25 MBytes  1.05 Mbits/sec  0.005 ms  0/906 (0%)  receiver
+
+iperf Done.
 
